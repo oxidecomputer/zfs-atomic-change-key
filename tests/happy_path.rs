@@ -30,7 +30,8 @@ async fn test_change_key_only_no_properties() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Change key WITHOUT any properties (uses direct zfs change-key path)
-    change_key_with_properties::<[(&'static str, &str); 0], &str>(&dataset, &key2, [])
+    let no_props: [(&str, &str); 0] = [];
+    change_key_with_properties(&dataset, &key2, no_props)
         .await
         .expect("Failed to change key");
 

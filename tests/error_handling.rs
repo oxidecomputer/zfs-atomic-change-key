@@ -23,8 +23,8 @@ async fn test_change_key_nonexistent_dataset_fails() {
     let dataset = DatasetName::new(&format!("{}/nonexistent_xyz", pool.name())).unwrap();
     let key = EncryptionKey::from_bytes([0; 32]);
 
-    let result =
-        change_key_with_properties::<[(&'static str, &str); 0], &str>(&dataset, &key, []).await;
+    let no_props: [(&str, &str); 0] = [];
+    let result = change_key_with_properties(&dataset, &key, no_props).await;
 
     let err = result.expect_err("Should fail on nonexistent dataset");
     let err_msg = err.to_string();
@@ -93,8 +93,8 @@ async fn test_direct_path_on_unencrypted_dataset_fails() {
     let key = EncryptionKey::from_bytes([0xFF; 32]);
 
     // Use the direct path (no properties) - should fail
-    let result =
-        change_key_with_properties::<[(&'static str, &str); 0], &str>(&dataset, &key, []).await;
+    let no_props: [(&str, &str); 0] = [];
+    let result = change_key_with_properties(&dataset, &key, no_props).await;
 
     let err = result.expect_err("Direct path should fail on unencrypted dataset");
     let err_msg = err.to_string();
@@ -125,8 +125,8 @@ async fn test_change_key_with_key_unloaded_fails() {
     zfs_unload_key(&dataset).expect("Failed to unload key");
 
     // Try to change the key while it's unloaded - should fail
-    let result =
-        change_key_with_properties::<[(&'static str, &str); 0], &str>(&dataset, &key2, []).await;
+    let no_props: [(&str, &str); 0] = [];
+    let result = change_key_with_properties(&dataset, &key2, no_props).await;
 
     assert!(
         result.is_err(),

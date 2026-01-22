@@ -68,6 +68,7 @@
 //! - [`CommandError`] - `zfs` command execution failures
 //! - [`error::ChannelProgramError`] - Lua script execution failures
 
+#![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod change_key;

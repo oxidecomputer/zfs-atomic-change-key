@@ -240,11 +240,11 @@ fn generate_change_key_lua(
 ///
 /// let properties = vec![
 ///     UserProperty::new(
-///         PropertyName::new("oxide:epoch")?,
+///         PropertyName::new("oxide:epoch"),
 ///         PropertyValue::new("2")?,
 ///     ),
 ///     UserProperty::new(
-///         PropertyName::new("oxide:updated_at")?,
+///         PropertyName::new("oxide:updated_at"),
 ///         PropertyValue::new("2024-01-15T12:00:00Z")?,
 ///     ),
 /// ];

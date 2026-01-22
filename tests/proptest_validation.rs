@@ -74,10 +74,10 @@ proptest! {
 // ============================================================================
 
 proptest! {
-    /// Ensure PropertyName::new() never panics on arbitrary input.
+    /// Ensure PropertyName::validate() never panics on arbitrary input.
     #[test]
     fn property_name_never_panics(s in "\\PC*") {
-        let _ = PropertyName::new(&s);
+        let _ = PropertyName::validate(&s);
     }
 
     /// Property names without a colon must be rejected.
@@ -85,7 +85,7 @@ proptest! {
     fn property_name_requires_colon(s in "[a-zA-Z0-9_.-]{1,20}") {
         // If there's no colon, it must be invalid
         if !s.contains(':') {
-            prop_assert!(PropertyName::new(&s).is_err());
+            prop_assert!(PropertyName::validate(&s).is_err());
         }
     }
 
@@ -97,7 +97,7 @@ proptest! {
         extra in "[a-z]{1,8}"
     ) {
         let invalid = format!("{ns}:{prop}:{extra}");
-        prop_assert!(PropertyName::new(&invalid).is_err());
+        prop_assert!(PropertyName::validate(&invalid).is_err());
     }
 
     /// Valid namespace:property format should be accepted.
@@ -107,7 +107,7 @@ proptest! {
         prop in "[a-z][a-z0-9_-]{0,10}"
     ) {
         let name = format!("{ns}:{prop}");
-        prop_assert!(PropertyName::new(&name).is_ok(), "Should accept: {}", name);
+        prop_assert!(PropertyName::validate(&name).is_ok(), "Should accept: {}", name);
     }
 
     /// Injection characters must always be rejected in property names.
@@ -119,7 +119,7 @@ proptest! {
         for injection in &['"', '\'', '\\', '`', '$', '\0', '\n', ' '] {
             let malicious = format!("{ns}:{injection}{prop}");
             prop_assert!(
-                PropertyName::new(&malicious).is_err(),
+                PropertyName::validate(&malicious).is_err(),
                 "Should reject '{}' in property name",
                 injection.escape_debug()
             );
@@ -198,7 +198,9 @@ proptest! {
         value in "[a-zA-Z0-9 _-]{0,50}"
     ) {
         let name_str = format!("{ns}:{prop}");
-        let name = PropertyName::new(&name_str).unwrap();
+        // Leak the string to get &'static str for testing (acceptable in tests)
+        let name_static: &'static str = Box::leak(name_str.clone().into_boxed_str());
+        let name = PropertyName::new(name_static);
         let val = PropertyValue::new(&value).unwrap();
         let user_prop = UserProperty::new(name, val);
 
@@ -214,7 +216,9 @@ proptest! {
     ) {
         let mut properties = Vec::new();
         for i in 0..count {
-            let name = PropertyName::new(&format!("{ns}:prop{i}")).unwrap();
+            // Leak strings for testing (acceptable in tests)
+            let name_str: &'static str = Box::leak(format!("{ns}:prop{i}").into_boxed_str());
+            let name = PropertyName::new(name_str);
             let value = PropertyValue::new(&format!("value{i}")).unwrap();
             properties.push(UserProperty::new(name, value));
         }
@@ -311,7 +315,7 @@ proptest! {
         for payload in &injection_payloads {
             let malicious = format!("{}:{}", ns, payload);
             prop_assert!(
-                PropertyName::new(&malicious).is_err(),
+                PropertyName::validate(&malicious).is_err(),
                 "Injection payload must be rejected in property name: {:?}",
                 payload
             );
@@ -326,7 +330,7 @@ proptest! {
 #[test]
 fn test_empty_inputs() {
     assert!(DatasetName::new("").is_err());
-    assert!(PropertyName::new("").is_err());
+    assert!(PropertyName::validate("").is_err());
     // Empty value is allowed
     assert!(PropertyValue::new("").is_ok());
 }
@@ -338,7 +342,7 @@ fn test_unicode_rejection() {
     assert!(DatasetName::new("tank/données").is_err());
 
     // And in property names
-    assert!(PropertyName::new("ns:données").is_err());
+    assert!(PropertyName::validate("ns:données").is_err());
 
     // But allowed in property values (they just can't have control chars/quotes)
     // Actually, let's check - the validation only explicitly rejects quotes, backslashes, and control chars

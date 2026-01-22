@@ -290,11 +290,11 @@ async fn test_change_key_with_properties_e2e() {
     // Change key with new properties
     let new_properties = vec![
         UserProperty::new(
-            PropertyName::new("myapp:key_version").unwrap(),
+            PropertyName::new("myapp:key_version"),
             PropertyValue::new("2").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("myapp:rotated_at").unwrap(),
+            PropertyName::new("myapp:rotated_at"),
             PropertyValue::new("2024-02-01").unwrap(),
         ),
     ];
@@ -346,7 +346,7 @@ async fn test_change_key_with_epoch_property_e2e() {
 
     // Change key and update epoch using change_key_with_properties
     let properties = vec![UserProperty::new(
-        PropertyName::new("oxide:epoch").unwrap(),
+        PropertyName::new("oxide:epoch"),
         PropertyValue::new("2").unwrap(),
     )];
     change_key_with_properties(&dataset, &key2, &properties)
@@ -642,7 +642,7 @@ async fn test_key_change_failure_rolls_back_properties() {
     // Try to change key with a new epoch - this should fail because dataset is unencrypted
     let key = EncryptionKey::from_bytes([0xAA; 32]);
     let properties = vec![UserProperty::new(
-        PropertyName::new("oxide:epoch").unwrap(),
+        PropertyName::new("oxide:epoch"),
         PropertyValue::new("999").unwrap(),
     )];
     let result = change_key_with_properties(&dataset, &key, &properties).await;
@@ -692,11 +692,11 @@ async fn test_key_change_failure_rolls_back_multiple_properties() {
     let key = EncryptionKey::from_bytes([0xBB; 32]);
     let properties = vec![
         UserProperty::new(
-            PropertyName::new("oxide:epoch").unwrap(),
+            PropertyName::new("oxide:epoch"),
             PropertyValue::new("999").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("oxide:version").unwrap(),
+            PropertyName::new("oxide:version"),
             PropertyValue::new("new").unwrap(),
         ),
     ];
@@ -740,11 +740,11 @@ async fn test_successful_key_change_with_rollback_logic() {
     // Change key with new property values
     let properties = vec![
         UserProperty::new(
-            PropertyName::new("oxide:epoch").unwrap(),
+            PropertyName::new("oxide:epoch"),
             PropertyValue::new("2").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("oxide:timestamp").unwrap(),
+            PropertyName::new("oxide:timestamp"),
             PropertyValue::new("2024-01-01").unwrap(),
         ),
     ];

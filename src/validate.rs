@@ -195,19 +195,42 @@ impl AsRef<str> for PoolName {
 ///
 /// This prevents Lua injection attacks when the property name is embedded
 /// in channel program scripts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PropertyName(String);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PropertyName(&'static str);
 
 impl PropertyName {
-    /// Create a new validated property name.
+    /// Create a new validated property name from a static string.
     ///
-    /// # Errors
+    /// # Panics
     ///
-    /// Returns an error if the name:
+    /// Panics if the name:
     /// - Is empty
-    /// - Does not contain exactly one colon
+    /// - Exceeds the maximum length
+    /// - Does not contain exactly one colon (must be `namespace:property` format)
     /// - Contains invalid characters
-    pub fn new(s: &str) -> Result<Self, InvalidPropertyName> {
+    ///
+    /// Since property names are always static strings known at compile time,
+    /// invalid names are programmer errors and should fail fast.
+    pub fn new(s: &'static str) -> Self {
+        match Self::try_new(s) {
+            Ok(name) => name,
+            Err(e) => panic!("invalid property name: {e}"),
+        }
+    }
+
+    /// Try to create a validated property name, returning an error on invalid input.
+    ///
+    /// Use this when you need to handle validation errors gracefully, such as
+    /// when validating user input or in tests.
+    pub fn try_new(s: &'static str) -> Result<Self, InvalidPropertyName> {
+        Self::validate(s)?;
+        Ok(Self(s))
+    }
+
+    /// Validate a property name string without creating a `PropertyName`.
+    ///
+    /// This is useful for testing validation logic with arbitrary strings.
+    pub fn validate(s: &str) -> Result<(), InvalidPropertyName> {
         if s.is_empty() {
             return Err(InvalidPropertyName::empty());
         }
@@ -241,12 +264,12 @@ impl PropertyName {
             ));
         }
 
-        Ok(Self(s.to_string()))
+        Ok(())
     }
 
     /// Get the property name as a string slice.
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub const fn as_str(&self) -> &'static str {
+        self.0
     }
 }
 
@@ -258,23 +281,7 @@ impl fmt::Display for PropertyName {
 
 impl AsRef<str> for PropertyName {
     fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<&str> for PropertyName {
-    type Error = InvalidPropertyName;
-
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
-        Self::new(s)
-    }
-}
-
-impl TryFrom<String> for PropertyName {
-    type Error = InvalidPropertyName;
-
-    fn try_from(s: String) -> Result<Self, Self::Error> {
-        Self::new(&s)
+        self.0
     }
 }
 
@@ -429,38 +436,39 @@ mod tests {
 
     #[test]
     fn test_valid_property_names() {
-        assert!(PropertyName::new("oxide:epoch").is_ok());
-        assert!(PropertyName::new("user:custom").is_ok());
-        assert!(PropertyName::new("my-namespace:my-property").is_ok());
-        assert!(PropertyName::new("ns_1:prop_2").is_ok());
-        assert!(PropertyName::new("com.example:setting").is_ok());
+        // These should not panic
+        let _ = PropertyName::new("oxide:epoch");
+        let _ = PropertyName::new("user:custom");
+        let _ = PropertyName::new("my-namespace:my-property");
+        let _ = PropertyName::new("ns_1:prop_2");
+        let _ = PropertyName::new("com.example:setting");
     }
 
     #[test]
     fn test_invalid_property_names() {
         // Empty
-        assert!(PropertyName::new("").is_err());
+        assert!(PropertyName::validate("").is_err());
 
         // No colon
-        assert!(PropertyName::new("nocolon").is_err());
+        assert!(PropertyName::validate("nocolon").is_err());
 
         // Multiple colons
-        assert!(PropertyName::new("a:b:c").is_err());
+        assert!(PropertyName::validate("a:b:c").is_err());
 
         // Empty namespace
-        assert!(PropertyName::new(":property").is_err());
+        assert!(PropertyName::validate(":property").is_err());
 
         // Empty property
-        assert!(PropertyName::new("namespace:").is_err());
+        assert!(PropertyName::validate("namespace:").is_err());
 
         // Quotes (Lua injection risk)
-        assert!(PropertyName::new("ns:\"bad\"").is_err());
+        assert!(PropertyName::validate("ns:\"bad\"").is_err());
 
         // Backslash
-        assert!(PropertyName::new("ns:bad\\prop").is_err());
+        assert!(PropertyName::validate("ns:bad\\prop").is_err());
 
         // Spaces
-        assert!(PropertyName::new("ns:bad prop").is_err());
+        assert!(PropertyName::validate("ns:bad prop").is_err());
     }
 
     #[test]
@@ -510,12 +518,12 @@ mod tests {
         // Just under the limit should work (with colon for valid format)
         let long_ns = "a".repeat(MAX_PROPERTY_NAME_LEN - 2);
         let long_name = format!("{}:b", long_ns);
-        assert!(PropertyName::new(&long_name).is_ok());
+        assert!(PropertyName::validate(&long_name).is_ok());
 
         // Over the limit should fail
         let too_long_ns = "a".repeat(MAX_PROPERTY_NAME_LEN);
         let too_long = format!("{}:b", too_long_ns);
-        let err = PropertyName::new(&too_long).unwrap_err();
+        let err = PropertyName::validate(&too_long).unwrap_err();
         assert!(matches!(err, InvalidPropertyName::TooLong { .. }));
     }
 
@@ -543,11 +551,9 @@ mod tests {
         let ds: Result<DatasetName, _> = String::from("tank/test").try_into();
         assert!(ds.is_ok());
 
-        // PropertyName
-        let pn: Result<PropertyName, _> = "oxide:epoch".try_into();
-        assert!(pn.is_ok());
-        let pn: Result<PropertyName, _> = "nocolon".try_into();
-        assert!(pn.is_err());
+        // PropertyName - uses new() directly since it takes &'static str
+        let _ = PropertyName::new("oxide:epoch");
+        assert!(PropertyName::validate("nocolon").is_err());
 
         // PropertyValue
         let pv: Result<PropertyValue, _> = "valid value".try_into();

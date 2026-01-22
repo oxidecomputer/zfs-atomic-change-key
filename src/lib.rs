@@ -32,11 +32,11 @@
 //! // Rotate the key atomically with property updates
 //! let properties = vec![
 //!     UserProperty::new(
-//!         PropertyName::new("oxide:epoch")?,
+//!         PropertyName::new("oxide:epoch"),
 //!         PropertyValue::new("2")?,
 //!     ),
 //!     UserProperty::new(
-//!         PropertyName::new("oxide:rotated_at")?,
+//!         PropertyName::new("oxide:rotated_at"),
 //!         PropertyValue::new("2024-01-15T12:00:00Z")?,
 //!     ),
 //! ];

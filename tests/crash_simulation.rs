@@ -331,10 +331,16 @@ async fn test_atomicity_all_or_nothing_success() {
 
     // Change key with multiple properties
     // If atomicity works, ALL of these must be set together with the key change
-    let properties: Vec<UserProperty> = (0..10)
-        .map(|i| {
+    const PROP_NAMES: &[&str] = &[
+        "test:prop0", "test:prop1", "test:prop2", "test:prop3", "test:prop4",
+        "test:prop5", "test:prop6", "test:prop7", "test:prop8", "test:prop9",
+    ];
+    let properties: Vec<UserProperty> = PROP_NAMES
+        .iter()
+        .enumerate()
+        .map(|(i, &name)| {
             UserProperty::new(
-                PropertyName::new(&format!("test:prop{}", i)).unwrap(),
+                PropertyName::new(name),
                 PropertyValue::new(&format!("value{}", i)).unwrap(),
             )
         })
@@ -393,7 +399,7 @@ async fn test_atomicity_preserves_state_on_invalid_operation() {
     let nonexistent = DatasetName::new(&format!("{}/does_not_exist", pool.name())).unwrap();
     let key2 = EncryptionKey::from_bytes([0x66; 32]);
     let properties = vec![UserProperty::new(
-        PropertyName::new("test:should_not_exist").unwrap(),
+        PropertyName::new("test:should_not_exist"),
         PropertyValue::new("failure_value").unwrap(),
     )];
 

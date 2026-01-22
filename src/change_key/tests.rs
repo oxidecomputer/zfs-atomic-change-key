@@ -9,7 +9,7 @@ fn test_properties_to_lua_table_empty() {
 #[test]
 fn test_properties_to_lua_table_single() {
     let props = vec![UserProperty::new(
-        PropertyName::new("oxide:epoch").unwrap(),
+        PropertyName::new("oxide:epoch"),
         PropertyValue::new("42").unwrap(),
     )];
     let lua = properties_to_lua_table(&props);
@@ -21,11 +21,11 @@ fn test_properties_to_lua_table_single() {
 fn test_properties_to_lua_table_multiple() {
     let props = vec![
         UserProperty::new(
-            PropertyName::new("oxide:epoch").unwrap(),
+            PropertyName::new("oxide:epoch"),
             PropertyValue::new("1").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("oxide:key_id").unwrap(),
+            PropertyName::new("oxide:key_id"),
             PropertyValue::new("abc").unwrap(),
         ),
     ];
@@ -119,11 +119,11 @@ fn test_generate_lua_script_with_properties() {
     let dataset = DatasetName::new("tank/test").unwrap();
     let properties = vec![
         UserProperty::new(
-            PropertyName::new("oxide:epoch").unwrap(),
+            PropertyName::new("oxide:epoch"),
             PropertyValue::new("42").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("oxide:updated_at").unwrap(),
+            PropertyName::new("oxide:updated_at"),
             PropertyValue::new("2024-01-15").unwrap(),
         ),
     ];
@@ -167,11 +167,11 @@ fn test_generate_lua_script_with_rollback_structure() {
     let dataset = DatasetName::new("tank/rollback_test").unwrap();
     let properties = vec![
         UserProperty::new(
-            PropertyName::new("oxide:epoch").unwrap(),
+            PropertyName::new("oxide:epoch"),
             PropertyValue::new("5").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("oxide:updated_at").unwrap(),
+            PropertyName::new("oxide:updated_at"),
             PropertyValue::new("2024-03-01").unwrap(),
         ),
     ];
@@ -225,15 +225,15 @@ fn test_generate_lua_script_rollback_structure() {
     let dataset = DatasetName::new("tank/partial_rollback").unwrap();
     let properties = vec![
         UserProperty::new(
-            PropertyName::new("oxide:prop1").unwrap(),
+            PropertyName::new("oxide:prop1"),
             PropertyValue::new("val1").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("oxide:prop2").unwrap(),
+            PropertyName::new("oxide:prop2"),
             PropertyValue::new("val2").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("oxide:prop3").unwrap(),
+            PropertyName::new("oxide:prop3"),
             PropertyValue::new("val3").unwrap(),
         ),
     ];
@@ -269,7 +269,7 @@ fn test_generate_lua_script_rollback_structure() {
 fn test_generate_lua_script_single_property() {
     let dataset = DatasetName::new("tank/single").unwrap();
     let properties = vec![UserProperty::new(
-        PropertyName::new("oxide:single").unwrap(),
+        PropertyName::new("oxide:single"),
         PropertyValue::new("value").unwrap(),
     )];
     let script = generate_change_key_lua(
@@ -306,7 +306,7 @@ fn test_snapshot_lua_no_properties() {
 fn test_snapshot_lua_single_property() {
     let dataset = DatasetName::new("tank/encrypted").unwrap();
     let properties = vec![UserProperty::new(
-        PropertyName::new("oxide:epoch").unwrap(),
+        PropertyName::new("oxide:epoch"),
         PropertyValue::new("1").unwrap(),
     )];
     let script = generate_change_key_lua(&dataset, SNAPSHOT_TEST_KEY, &properties);
@@ -318,15 +318,15 @@ fn test_snapshot_lua_multiple_properties() {
     let dataset = DatasetName::new("rpool/encrypted/data").unwrap();
     let properties = vec![
         UserProperty::new(
-            PropertyName::new("oxide:epoch").unwrap(),
+            PropertyName::new("oxide:epoch"),
             PropertyValue::new("42").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("oxide:key_id").unwrap(),
+            PropertyName::new("oxide:key_id"),
             PropertyValue::new("key-abc-123").unwrap(),
         ),
         UserProperty::new(
-            PropertyName::new("oxide:rotated_at").unwrap(),
+            PropertyName::new("oxide:rotated_at"),
             PropertyValue::new("2024-01-15T12:00:00Z").unwrap(),
         ),
     ];

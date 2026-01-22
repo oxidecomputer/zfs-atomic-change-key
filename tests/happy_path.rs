@@ -212,6 +212,116 @@ async fn test_change_key_with_same_property_value() {
     zfs_load_key(&dataset, &key2).expect("New key should work");
 }
 
+/// Get all properties of a dataset as a HashMap.
+fn get_all_properties(dataset: &str) -> std::collections::HashMap<String, String> {
+    let output = std::process::Command::new("pfexec")
+        .args(["zfs", "get", "-H", "-o", "property,value", "all", dataset])
+        .output()
+        .expect("Failed to run zfs get all");
+
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(2, '\t');
+            let prop = parts.next()?.to_string();
+            let value = parts.next()?.to_string();
+            Some((prop, value))
+        })
+        .collect()
+}
+
+/// Test that key rotation ONLY changes the specified properties and nothing else.
+///
+/// This captures ALL properties before the operation and verifies that only
+/// the specified properties changed afterward. This catches any unintended
+/// side effects on user properties, native properties, or ZFS internals.
+#[tokio::test]
+#[ignore]
+async fn test_key_rotation_only_changes_specified_properties() {
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/side_effects", pool.name())).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0x11; 32]);
+    let key2 = EncryptionKey::from_bytes([0x22; 32]);
+
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Set up initial state with various user properties
+    zfs_set_property(&dataset, "myapp:untouched1", "original_value_1")
+        .expect("Failed to set untouched1");
+    zfs_set_property(&dataset, "myapp:untouched2", "original_value_2")
+        .expect("Failed to set untouched2");
+    zfs_set_property(&dataset, "myapp:will_change", "old_value")
+        .expect("Failed to set will_change");
+
+    // Capture ALL properties before the operation
+    let before = get_all_properties(dataset.as_str());
+
+    // Rotate key and change ONLY myapp:will_change and add myapp:new_prop
+    change_key_with_properties(&dataset, &key2, [
+        ("myapp:will_change", "new_value"),
+        ("myapp:new_prop", "brand_new"),
+    ])
+    .await
+    .expect("Key rotation should succeed");
+
+    // Capture ALL properties after the operation
+    let after = get_all_properties(dataset.as_str());
+
+    // These are the ONLY properties that should have changed
+    let expected_changes: std::collections::HashSet<&str> =
+        ["myapp:will_change", "myapp:new_prop"].into_iter().collect();
+
+    // Check every property that existed before
+    for (prop, before_value) in &before {
+        let after_value = after.get(prop).expect(&format!(
+            "Property '{}' disappeared after key rotation!", prop
+        ));
+
+        if expected_changes.contains(prop.as_str()) {
+            // This property SHOULD have changed
+            assert_ne!(
+                before_value, after_value,
+                "Property '{}' should have changed but didn't", prop
+            );
+        } else {
+            // This property should NOT have changed
+            assert_eq!(
+                before_value, after_value,
+                "Property '{}' changed unexpectedly: '{}' -> '{}'",
+                prop, before_value, after_value
+            );
+        }
+    }
+
+    // Check that no unexpected NEW properties appeared (except our new_prop)
+    for prop in after.keys() {
+        if !before.contains_key(prop) && prop != "myapp:new_prop" {
+            panic!("Unexpected new property appeared: '{}'", prop);
+        }
+    }
+
+    // Verify the properties we DID specify have correct values
+    assert_eq!(
+        after.get("myapp:will_change").unwrap(),
+        "new_value",
+        "Specified property should be updated"
+    );
+    assert_eq!(
+        after.get("myapp:new_prop").unwrap(),
+        "brand_new",
+        "New property should be set"
+    );
+
+    // Verify key was actually changed
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+    assert!(
+        zfs_load_key(&dataset, &key1).is_err(),
+        "Old key should not work"
+    );
+    zfs_load_key(&dataset, &key2).expect("New key should work");
+}
+
 /// Test that key rotation preserves the dataset's keylocation setting.
 ///
 /// This is important for datasets that use `keylocation=file://` or similar

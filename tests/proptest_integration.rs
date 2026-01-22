@@ -691,4 +691,97 @@ proptest! {
             Ok(())
         })?;
     }
+
+    /// Fuzz to verify key rotation has no unintended side effects.
+    ///
+    /// This test captures ALL properties before the operation, performs key
+    /// rotation, then verifies that ONLY the specified property changed.
+    /// This catches any unintended side effects on any ZFS property.
+    #[test]
+    #[ignore]
+    fn fuzz_no_side_effects_on_unspecified_properties(
+        key_bytes in prop::array::uniform32(any::<u8>()),
+        // Random values for properties we WON'T touch
+        untouched1 in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,20}[a-zA-Z0-9]",
+        untouched2 in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,20}[a-zA-Z0-9]",
+        // Random value for property we WILL change
+        new_value in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,20}[a-zA-Z0-9]",
+    ) {
+        let initial_key = EncryptionKey::from_bytes([0x00; 32]);
+        let new_key = EncryptionKey::from_bytes(key_bytes);
+
+        runtime().block_on(async {
+            let pool = TestPool::create().await.expect("Failed to create pool");
+            let dataset = DatasetName::new(&format!("{}/side_effect", pool.name())).unwrap();
+
+            zfs_create_encrypted(&dataset, &initial_key)
+                .expect("Failed to create dataset");
+
+            // Set up "untouched" properties with random values
+            set_property_cmd(dataset.as_str(), "test:untouched1", &untouched1);
+            set_property_cmd(dataset.as_str(), "test:untouched2", &untouched2);
+
+            // Capture ALL properties before
+            let before = get_all_properties(dataset.as_str());
+
+            // Rotate key, changing ONLY test:changed
+            change_key_with_properties(&dataset, &new_key, [
+                ("test:changed", new_value.as_str()),
+            ])
+            .await
+            .expect("Key rotation should succeed");
+
+            // Capture ALL properties after
+            let after = get_all_properties(dataset.as_str());
+
+            // Verify every property that existed before is unchanged (except test:changed)
+            for (prop, before_value) in &before {
+                let after_value = after.get(prop).expect(&format!(
+                    "Property '{}' disappeared!", prop
+                ));
+
+                if prop == "test:changed" {
+                    // This one should have changed
+                    prop_assert_eq!(
+                        after_value, &new_value,
+                        "test:changed should have new value"
+                    );
+                } else {
+                    // Everything else must be unchanged
+                    prop_assert_eq!(
+                        before_value, after_value,
+                        "Property '{}' changed unexpectedly: '{}' -> '{}'",
+                        prop, before_value, after_value
+                    );
+                }
+            }
+
+            // Verify no unexpected new properties (except test:changed)
+            for prop in after.keys() {
+                if !before.contains_key(prop) && prop != "test:changed" {
+                    prop_assert!(false, "Unexpected new property: '{}'", prop);
+                }
+            }
+
+            Ok(())
+        })?;
+    }
+}
+
+/// Get all properties of a dataset as a HashMap.
+fn get_all_properties(dataset: &str) -> std::collections::HashMap<String, String> {
+    let output = Command::new("pfexec")
+        .args(["zfs", "get", "-H", "-o", "property,value", "all", dataset])
+        .output()
+        .expect("Failed to run zfs get all");
+
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(2, '\t');
+            let prop = parts.next()?.to_string();
+            let value = parts.next()?.to_string();
+            Some((prop, value))
+        })
+        .collect()
 }

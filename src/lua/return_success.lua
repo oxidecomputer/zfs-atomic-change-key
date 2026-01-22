@@ -1,5 +1,5 @@
 
-return {
+return {{
     [SUCCESS] = true,
     dataset = dataset
-}
+}}

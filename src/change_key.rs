@@ -95,19 +95,6 @@ impl std::fmt::Debug for EncryptionKey {
 }
 
 // =============================================================================
-// Lua Template Constants (static sections loaded from files)
-// =============================================================================
-
-/// Lua code to verify dataset exists.
-const LUA_VERIFY_EXISTS: &str = include_str!("lua/verify_exists.lua");
-
-/// Lua code to change the encryption key.
-const LUA_CHANGE_KEY: &str = include_str!("lua/change_key.lua");
-
-/// Lua code for successful return.
-const LUA_RETURN_SUCCESS: &str = include_str!("lua/return_success.lua");
-
-// =============================================================================
 // Lua Generation Helpers
 // =============================================================================
 
@@ -234,15 +221,16 @@ fn generate_change_key_lua(
     // If no properties, generate a simpler script without rollback logic
     if properties.is_empty() {
         return format!(
-            r#"-- Dynamically generated change-key script (no properties)
--- Parameters are embedded to avoid exposing key in process arguments
-
-local dataset = "{dataset}"
-local new_key = "{hex_key}"
-local SUCCESS = "{success_marker}"
-local ERROR = "{error_marker}"
-local err
-{LUA_VERIFY_EXISTS}{LUA_CHANGE_KEY}{LUA_RETURN_SUCCESS}"#
+            concat!(
+                include_str!("lua/header_no_props.lua"),
+                include_str!("lua/verify_exists.lua"),
+                include_str!("lua/change_key.lua"),
+                include_str!("lua/return_success.lua"),
+            ),
+            dataset = dataset,
+            hex_key = hex_key,
+            success_marker = success_marker,
+            error_marker = error_marker,
         );
     }
 
@@ -252,15 +240,10 @@ local err
     let rollback_code = build_rollback_lua(properties);
 
     format!(
-        r#"-- Dynamically generated change-key script with rollback support
--- Parameters are embedded to avoid exposing key in process arguments
-
-local dataset = "{dataset}"
-local new_key = "{hex_key}"
-local SUCCESS = "{success_marker}"
-local ERROR = "{error_marker}"
-local err
-{LUA_VERIFY_EXISTS}
+        concat!(
+            include_str!("lua/header_with_props.lua"),
+            include_str!("lua/verify_exists.lua"),
+            r#"
 -- Phase 1: Read current property values for potential rollback
 local saved_props = {{}}
 {read_properties_code}
@@ -276,7 +259,16 @@ if err ~= 0 then
         error_code = err
     }}
 end
-{LUA_RETURN_SUCCESS}"#
+"#,
+            include_str!("lua/return_success.lua"),
+        ),
+        dataset = dataset,
+        hex_key = hex_key,
+        success_marker = success_marker,
+        error_marker = error_marker,
+        read_properties_code = read_properties_code,
+        set_properties_code = set_properties_code,
+        rollback_code = rollback_code,
     )
 }
 

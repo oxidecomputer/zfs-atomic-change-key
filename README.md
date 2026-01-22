@@ -72,8 +72,8 @@ atomically in ZFS kernel context:
 3. **Change** the encryption key (point of no return)
 4. **Return** success
 
-If any step fails before the key change, properties are rolled back to their
-original values. The key change is the final, irreversible commit point.
+If any step fails before the key change succeeds, properties are rolled back
+to their original values.
 
 Without properties, the crate calls `zfs change-key` directly.
 

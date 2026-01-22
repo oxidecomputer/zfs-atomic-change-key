@@ -99,6 +99,26 @@ pub(crate) fn zfs_program_command(pool: &str) -> Command {
     cmd
 }
 
+/// Create a command for changing a ZFS dataset's encryption key.
+///
+/// The hex-encoded key should be piped to stdin using `execute_with_stdin`.
+/// This is the direct path for key-only changes (no property updates).
+pub(crate) fn zfs_change_key_command(dataset: &str) -> Command {
+    let mut cmd = Command::new(PFEXEC);
+    cmd.env_clear();
+    cmd.env("LC_ALL", "C.UTF-8");
+    cmd.args([
+        ZFS,
+        "change-key",
+        "-o",
+        "keyformat=hex",
+        "-o",
+        "keylocation=prompt",
+        dataset,
+    ]);
+    cmd
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +223,42 @@ mod tests {
 
         let args: Vec<_> = std_cmd.get_args().collect();
         assert_eq!(args[2], "my-pool_123");
+    }
+
+    #[test]
+    fn test_zfs_change_key_command_structure() {
+        let cmd = zfs_change_key_command("tank/encrypted");
+        let std_cmd = cmd.as_std();
+
+        // Verify the program is pfexec
+        assert_eq!(std_cmd.get_program(), PFEXEC);
+
+        // Verify the arguments
+        let args: Vec<_> = std_cmd.get_args().collect();
+        assert_eq!(args.len(), 7);
+        assert_eq!(args[0], ZFS);
+        assert_eq!(args[1], "change-key");
+        assert_eq!(args[2], "-o");
+        assert_eq!(args[3], "keyformat=hex");
+        assert_eq!(args[4], "-o");
+        assert_eq!(args[5], "keylocation=prompt");
+        assert_eq!(args[6], "tank/encrypted");
+    }
+
+    #[test]
+    fn test_zfs_change_key_command_env_cleared() {
+        std::env::set_var("TEST_VAR_FOR_ZFS_CHANGE_KEY", "should_not_appear");
+
+        let cmd = zfs_change_key_command("tank/test");
+        let std_cmd = cmd.as_std();
+
+        // Should have exactly one env var: LC_ALL
+        let envs: Vec<_> = std_cmd.get_envs().collect();
+        assert_eq!(envs.len(), 1);
+        assert_eq!(envs[0].0, "LC_ALL");
+        assert_eq!(envs[0].1, Some(std::ffi::OsStr::new("C.UTF-8")));
+
+        std::env::remove_var("TEST_VAR_FOR_ZFS_CHANGE_KEY");
     }
 
     #[tokio::test]

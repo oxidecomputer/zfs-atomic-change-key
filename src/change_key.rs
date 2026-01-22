@@ -26,8 +26,8 @@
 
 use crate::channel_program::{parse_channel_program_output, ERROR_MARKER, SUCCESS_MARKER};
 use crate::error::ChangeKeyError;
-use crate::execute::{execute_with_stdin, zfs_program_command};
-use crate::validate::{DatasetName, UserProperty};
+use crate::execute::{execute_with_stdin, zfs_change_key_command, zfs_program_command};
+use crate::validate::DatasetName;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// A 256-bit encryption key.
@@ -98,23 +98,23 @@ impl std::fmt::Debug for EncryptionKey {
 // Lua Generation Helpers
 // =============================================================================
 
+/// A validated (name, value) property pair for internal use.
+struct ValidatedProperty {
+    name: &'static str,
+    value: String,
+}
+
 /// Generate a Lua table literal for the properties array.
 ///
 /// Produces: `{ { name = "foo:bar", value = "baz" }, ... }`
-fn properties_to_lua_table(properties: &[UserProperty]) -> String {
+fn properties_to_lua_table(properties: &[ValidatedProperty]) -> String {
     if properties.is_empty() {
         return "{}".to_string();
     }
 
     let entries: Vec<String> = properties
         .iter()
-        .map(|prop| {
-            format!(
-                "{{ name = \"{}\", value = \"{}\" }}",
-                prop.name.as_str(),
-                prop.value.as_str()
-            )
-        })
+        .map(|prop| format!("{{ name = \"{}\", value = \"{}\" }}", prop.name, prop.value))
         .collect();
 
     format!("{{\n    {}\n}}", entries.join(",\n    "))
@@ -141,32 +141,27 @@ fn properties_to_lua_table(properties: &[UserProperty]) -> String {
 /// This order ensures properties are set BEFORE the key change, so they can
 /// be rolled back if the key change fails. The key change is the final,
 /// irreversible operation.
+///
+/// # Panics
+///
+/// Panics if `properties` is empty. Callers should use the direct `zfs change-key`
+/// path for key-only changes (no properties).
 fn generate_change_key_lua(
     dataset: &DatasetName,
     hex_key: &str,
-    properties: &[UserProperty],
+    properties: &[ValidatedProperty],
 ) -> String {
-    let dataset = dataset.as_str();
-    let success_marker = SUCCESS_MARKER;
-    let error_marker = ERROR_MARKER;
-
-    // If no properties, generate a simpler script without rollback logic
-    if properties.is_empty() {
-        return format!(
-            include_str!("lua/change_key_simple.lua"),
-            dataset = dataset,
-            hex_key = hex_key,
-            success_marker = success_marker,
-            error_marker = error_marker,
-        );
-    }
+    assert!(
+        !properties.is_empty(),
+        "Use direct zfs change-key path for key-only changes"
+    );
 
     format!(
         include_str!("lua/change_key_with_props.lua"),
-        dataset = dataset,
+        dataset = dataset.as_str(),
         hex_key = hex_key,
-        success_marker = success_marker,
-        error_marker = error_marker,
+        success_marker = SUCCESS_MARKER,
+        error_marker = ERROR_MARKER,
         properties_lua = properties_to_lua_table(properties),
     )
 }
@@ -206,11 +201,14 @@ fn generate_change_key_lua(
 ///
 /// * `dataset` - A validated dataset name
 /// * `new_key` - The new 256-bit encryption key
-/// * `properties` - User properties to set atomically with the key change
+/// * `properties` - Iterator of `(name, value)` tuples for properties to set.
+///   Names must be static strings in `namespace:property` format.
+///   Values can be any string type.
 ///
 /// # Errors
 ///
 /// Returns [`ChangeKeyError`] if:
+/// - A property name or value is invalid
 /// - The `zfs program` command fails to execute
 /// - The dataset does not exist
 /// - The dataset is not encrypted
@@ -227,10 +225,7 @@ fn generate_change_key_lua(
 /// # Example
 ///
 /// ```no_run
-/// use zfs_atomic_rekey::{
-///     change_key_with_properties, EncryptionKey, DatasetName,
-///     PropertyName, PropertyValue, UserProperty,
-/// };
+/// use zfs_atomic_rekey::{change_key_with_properties, EncryptionKey, DatasetName};
 ///
 /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 /// let key = EncryptionKey::from_hex(
@@ -238,31 +233,87 @@ fn generate_change_key_lua(
 /// )?;
 /// let dataset = DatasetName::new("tank/encrypted")?;
 ///
-/// let properties = vec![
-///     UserProperty::new(
-///         PropertyName::new("oxide:epoch"),
-///         PropertyValue::new("2")?,
-///     ),
-///     UserProperty::new(
-///         PropertyName::new("oxide:updated_at"),
-///         PropertyValue::new("2024-01-15T12:00:00Z")?,
-///     ),
-/// ];
-///
-/// change_key_with_properties(&dataset, &key, &properties).await?;
+/// change_key_with_properties(&dataset, &key, [
+///     ("oxide:epoch", "2"),
+///     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
+/// ]).await?;
 /// # Ok(())
 /// # }
 /// ```
-pub async fn change_key_with_properties(
+pub async fn change_key_with_properties<I, V>(
     dataset: &DatasetName,
     new_key: &EncryptionKey,
-    properties: &[UserProperty],
+    properties: I,
+) -> Result<(), ChangeKeyError>
+where
+    I: IntoIterator<Item = (&'static str, V)>,
+    V: AsRef<str>,
+{
+    use crate::validate::{PropertyName, PropertyValue};
+
+    // Validate and collect properties
+    let properties: Vec<ValidatedProperty> = properties
+        .into_iter()
+        .map(|(name, value)| {
+            PropertyName::validate(name)
+                .map_err(|e| ChangeKeyError::validation(format!("invalid property name: {e}")))?;
+            let value = value.as_ref();
+            PropertyValue::new(value)
+                .map_err(|e| ChangeKeyError::validation(format!("invalid property value: {e}")))?;
+            Ok(ValidatedProperty {
+                name,
+                value: value.to_string(),
+            })
+        })
+        .collect::<Result<Vec<_>, ChangeKeyError>>()?;
+
+    // If no properties, use direct `zfs change-key` (simpler, no channel program overhead)
+    if properties.is_empty() {
+        return change_key_direct(dataset, new_key).await;
+    }
+
+    // With properties, use channel program for atomic key+properties update
+    change_key_with_channel_program(dataset, new_key, &properties).await
+}
+
+/// Change encryption key directly via `zfs change-key` command.
+///
+/// This is the fast path when no properties need to be updated atomically.
+/// The key is piped via stdin to avoid exposure in process arguments.
+async fn change_key_direct(
+    dataset: &DatasetName,
+    new_key: &EncryptionKey,
 ) -> Result<(), ChangeKeyError> {
-    // Extract pool name from validated dataset path
+    let mut hex_key = new_key.expose_secret_hex();
+
+    // zfs change-key expects the key followed by a newline
+    let mut stdin_data = hex_key.clone();
+    stdin_data.push('\n');
+
+    let mut cmd = zfs_change_key_command(dataset.as_str());
+    let result = execute_with_stdin(&mut cmd, stdin_data.as_bytes()).await;
+
+    // Zeroize key material immediately
+    hex_key.zeroize();
+    stdin_data.zeroize();
+
+    result.map_err(|e| ChangeKeyError::execution(dataset.as_str(), e))?;
+    Ok(())
+}
+
+/// Change encryption key with property updates via ZFS channel program.
+///
+/// This path is used when properties need to be updated atomically with the key change.
+async fn change_key_with_channel_program(
+    dataset: &DatasetName,
+    new_key: &EncryptionKey,
+    properties: &[ValidatedProperty],
+) -> Result<(), ChangeKeyError> {
     let pool = dataset.pool();
 
     // Generate the Lua script with embedded key
-    let mut lua_script = generate_change_key_lua(dataset, &new_key.expose_secret_hex(), properties);
+    let mut lua_script =
+        generate_change_key_lua(dataset, &new_key.expose_secret_hex(), properties);
 
     // Execute the channel program
     let mut cmd = zfs_program_command(pool.as_str());

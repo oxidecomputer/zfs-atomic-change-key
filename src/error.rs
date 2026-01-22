@@ -44,6 +44,9 @@ pub enum ExecutionError {
 /// Inner error variants for key change operations.
 #[derive(thiserror::Error, Debug)]
 pub(crate) enum ChangeKeyErrorRaw {
+    #[error("{0}")]
+    Validation(String),
+
     #[error("ZFS execution error")]
     Execution(#[from] ExecutionError),
 
@@ -61,6 +64,13 @@ pub struct ChangeKeyError {
 }
 
 impl ChangeKeyError {
+    pub(crate) fn validation(msg: impl Into<String>) -> Self {
+        Self {
+            dataset: String::new(),
+            err: ChangeKeyErrorRaw::Validation(msg.into()),
+        }
+    }
+
     pub(crate) fn execution(dataset: impl Into<String>, err: ExecutionError) -> Self {
         Self {
             dataset: dataset.into(),

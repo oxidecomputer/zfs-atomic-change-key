@@ -18,10 +18,7 @@
 //! # Example
 //!
 //! ```no_run
-//! use zfs_atomic_rekey::{
-//!     change_key_with_properties,
-//!     DatasetName, EncryptionKey, PropertyName, PropertyValue, UserProperty,
-//! };
+//! use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let dataset = DatasetName::new("tank/secure-data")?;
@@ -30,17 +27,10 @@
 //! )?;
 //!
 //! // Rotate the key atomically with property updates
-//! let properties = vec![
-//!     UserProperty::new(
-//!         PropertyName::new("oxide:epoch"),
-//!         PropertyValue::new("2")?,
-//!     ),
-//!     UserProperty::new(
-//!         PropertyName::new("oxide:rotated_at"),
-//!         PropertyValue::new("2024-01-15T12:00:00Z")?,
-//!     ),
-//! ];
-//! change_key_with_properties(&dataset, &new_key, &properties).await?;
+//! change_key_with_properties(&dataset, &new_key, [
+//!     ("oxide:epoch", "2"),
+//!     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
+//! ]).await?;
 //! # Ok(())
 //! # }
 //! ```

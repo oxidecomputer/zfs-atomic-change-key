@@ -7,18 +7,25 @@
 //! These tests verify that when operations fail, properties are correctly
 //! rolled back to their original state.
 //!
+//! To trigger late failures (at the `change_key` phase) that exercise rollback,
+//! we use invalid key formats. The early validation checks catch common errors
+//! (unencrypted, not encryption root, key not loaded), but invalid key format
+//! is only detected inside `zfs.sync.change_key()`.
+//!
 //! Run with: `cargo test --test rollback -- --ignored`
 
 mod common;
 
-use std::process::Command;
-
 use common::{
     execute_channel_program, zfs_create_encrypted, zfs_get_property, zfs_set_property, TestPool,
 };
-use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{DatasetName, EncryptionKey};
 
-/// Test that when key change fails (on an unencrypted dataset), properties are rolled back.
+/// An invalid key that will cause `zfs.sync.change_key()` to fail.
+/// This is too short (only 2 hex chars = 1 byte, need 64 hex chars = 32 bytes).
+const INVALID_KEY_HEX: &str = "aa";
+
+/// Test that when key change fails (invalid key format), properties are rolled back.
 ///
 /// This simulates the scenario where properties are set successfully, but then
 /// the key change operation fails. The rollback logic should restore the
@@ -30,18 +37,12 @@ async fn test_key_change_failure_rolls_back_single_property() {
         .await
         .expect("Failed to create test pool");
 
-    // Create an UNENCRYPTED dataset - key change will fail on this
     let dataset_name = format!("{}/rollback_test", pool.name());
-    let output = Command::new("pfexec")
-        .args(["zfs", "create", &dataset_name])
-        .output()
-        .expect("Failed to run zfs create");
-    assert!(
-        output.status.success(),
-        "Failed to create unencrypted dataset"
-    );
-
     let dataset = DatasetName::new(&dataset_name).unwrap();
+    let key = EncryptionKey::from_bytes([0xAA; 32]);
+
+    // Create an encrypted dataset
+    zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");
 
     // Set initial property with distinctive value
     zfs_set_property(&dataset, "oxide:epoch", "original_epoch_abc123")
@@ -54,14 +55,21 @@ async fn test_key_change_failure_rolls_back_single_property() {
         "Initial value should be set correctly"
     );
 
-    // Try to change key with a new epoch - this should fail because dataset is unencrypted
-    let key = EncryptionKey::from_bytes([0xAA; 32]);
-    let result = with_properties(&dataset, &key, [("oxide:epoch", "new_epoch_xyz789")]).await;
+    // Generate script with invalid key - this will fail at change_key phase
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
+        &dataset_name,
+        INVALID_KEY_HEX,
+        &[("oxide:epoch", "new_epoch_xyz789")],
+    );
 
-    // The operation should fail
+    // Execute - should fail at change_key
+    let result = execute_channel_program(pool.name(), &script);
+    assert!(result.is_ok(), "Channel program should complete execution");
+    let output = result.unwrap();
     assert!(
-        result.is_err(),
-        "Key change should fail on unencrypted dataset"
+        output.contains("__zfs_op_error__"),
+        "Should indicate error: {}",
+        output
     );
 
     // The property should be rolled back to the exact original value
@@ -80,18 +88,12 @@ async fn test_key_change_failure_rolls_back_multiple_properties() {
         .await
         .expect("Failed to create test pool");
 
-    // Create an UNENCRYPTED dataset - key change will fail on this
     let dataset_name = format!("{}/multi_rollback", pool.name());
-    let output = Command::new("pfexec")
-        .args(["zfs", "create", &dataset_name])
-        .output()
-        .expect("Failed to run zfs create");
-    assert!(
-        output.status.success(),
-        "Failed to create unencrypted dataset"
-    );
-
     let dataset = DatasetName::new(&dataset_name).unwrap();
+    let key = EncryptionKey::from_bytes([0xBB; 32]);
+
+    // Create an encrypted dataset
+    zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");
 
     // Set initial property values with distinctive values
     zfs_set_property(&dataset, "oxide:epoch", "original_epoch_multi_111")
@@ -109,22 +111,22 @@ async fn test_key_change_failure_rolls_back_multiple_properties() {
         "original_version_multi_222"
     );
 
-    // Try to change key with new properties
-    let key = EncryptionKey::from_bytes([0xBB; 32]);
-    let result = with_properties(
-        &dataset,
-        &key,
-        [
+    // Generate script with invalid key
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
+        &dataset_name,
+        INVALID_KEY_HEX,
+        &[
             ("oxide:epoch", "new_epoch_multi_999"),
             ("oxide:version", "new_version_multi_888"),
         ],
-    )
-    .await;
+    );
 
-    // The operation should fail
+    // Execute - should fail at change_key
+    let result = execute_channel_program(pool.name(), &script);
+    assert!(result.is_ok(), "Channel program should complete execution");
     assert!(
-        result.is_err(),
-        "Key change should fail on unencrypted dataset"
+        result.unwrap().contains("__zfs_op_error__"),
+        "Should indicate error"
     );
 
     // Both properties should be rolled back to exact original values
@@ -152,18 +154,12 @@ async fn test_rollback_unsets_newly_created_properties() {
         .await
         .expect("Failed to create test pool");
 
-    // Create an UNENCRYPTED dataset - key change will fail on this
     let dataset_name = format!("{}/new_prop_rollback", pool.name());
-    let output = Command::new("pfexec")
-        .args(["zfs", "create", &dataset_name])
-        .output()
-        .expect("Failed to run zfs create");
-    assert!(
-        output.status.success(),
-        "Failed to create unencrypted dataset"
-    );
-
     let dataset = DatasetName::new(&dataset_name).unwrap();
+    let key = EncryptionKey::from_bytes([0xCC; 32]);
+
+    // Create an encrypted dataset
+    zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");
 
     // Verify the property does NOT exist (should be "-" for user properties)
     let initial_value =
@@ -173,19 +169,19 @@ async fn test_rollback_unsets_newly_created_properties() {
         "Property should not exist initially (ZFS returns '-' for unset user properties)"
     );
 
-    // Try to change key while setting a new property
-    let key = EncryptionKey::from_bytes([0xCC; 32]);
-    let result = with_properties(
-        &dataset,
-        &key,
-        [("oxide:new_prop", "should_be_rolled_back")],
-    )
-    .await;
+    // Generate script with invalid key
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
+        &dataset_name,
+        INVALID_KEY_HEX,
+        &[("oxide:new_prop", "should_be_rolled_back")],
+    );
 
-    // The operation should fail (unencrypted dataset)
+    // Execute - should fail at change_key
+    let result = execute_channel_program(pool.name(), &script);
+    assert!(result.is_ok(), "Channel program should complete execution");
     assert!(
-        result.is_err(),
-        "Key change should fail on unencrypted dataset"
+        result.unwrap().contains("__zfs_op_error__"),
+        "Should indicate error"
     );
 
     // The property should be unset again (rolled back to "-")
@@ -208,18 +204,12 @@ async fn test_rollback_mixed_existing_and_new_properties() {
         .await
         .expect("Failed to create test pool");
 
-    // Create an UNENCRYPTED dataset - key change will fail
     let dataset_name = format!("{}/mixed_rollback", pool.name());
-    let output = Command::new("pfexec")
-        .args(["zfs", "create", &dataset_name])
-        .output()
-        .expect("Failed to run zfs create");
-    assert!(
-        output.status.success(),
-        "Failed to create unencrypted dataset"
-    );
-
     let dataset = DatasetName::new(&dataset_name).unwrap();
+    let key = EncryptionKey::from_bytes([0xDD; 32]);
+
+    // Create an encrypted dataset
+    zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");
 
     // Set up mixed initial state:
     // - oxide:existing1 = has a value (should be RESTORED)
@@ -243,24 +233,24 @@ async fn test_rollback_mixed_existing_and_new_properties() {
     assert_eq!(zfs_get_property(&dataset, "oxide:new1").unwrap(), "-");
     assert_eq!(zfs_get_property(&dataset, "oxide:new2").unwrap(), "-");
 
-    // Try to change key with all four properties - this will fail and trigger rollback
-    let key = EncryptionKey::from_bytes([0xDD; 32]);
-    let result = with_properties(
-        &dataset,
-        &key,
-        [
+    // Generate script with invalid key
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
+        &dataset_name,
+        INVALID_KEY_HEX,
+        &[
             ("oxide:existing1", "changed_value_1"), // Was set -> restore
             ("oxide:new1", "brand_new_value_1"),    // Was unset -> inherit
             ("oxide:existing2", "changed_value_2"), // Was set -> restore
             ("oxide:new2", "brand_new_value_2"),    // Was unset -> inherit
         ],
-    )
-    .await;
+    );
 
-    // Operation should fail
+    // Execute - should fail at change_key
+    let result = execute_channel_program(pool.name(), &script);
+    assert!(result.is_ok(), "Channel program should complete execution");
     assert!(
-        result.is_err(),
-        "Key change should fail on unencrypted dataset"
+        result.unwrap().contains("__zfs_op_error__"),
+        "Should indicate error"
     );
 
     // Verify rollback handled both types correctly:
@@ -352,5 +342,131 @@ async fn test_partial_property_set_failure_rollback() {
     assert_eq!(
         final_value, "original_value",
         "Property must be rolled back after partial set_prop failure"
+    );
+}
+
+/// Test that early validation catches unencrypted datasets.
+#[tokio::test]
+#[ignore]
+async fn test_early_check_unencrypted_dataset() {
+    use std::process::Command;
+
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+
+    // Create an UNENCRYPTED dataset
+    let dataset_name = format!("{}/unencrypted", pool.name());
+    let output = Command::new("pfexec")
+        .args(["zfs", "create", &dataset_name])
+        .output()
+        .expect("Failed to run zfs create");
+    assert!(output.status.success(), "Failed to create dataset");
+
+    // Try to run the channel program - should fail early
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
+        &dataset_name,
+        &"aa".repeat(32),
+        &[("test:prop", "value")],
+    );
+
+    let result = execute_channel_program(pool.name(), &script);
+    assert!(result.is_ok(), "Channel program should complete");
+    let output = result.unwrap();
+    assert!(
+        output.contains("__zfs_op_error__"),
+        "Should indicate error: {}",
+        output
+    );
+    assert!(
+        output.contains("not encrypted"),
+        "Error should mention 'not encrypted': {}",
+        output
+    );
+}
+
+/// Test that early validation catches non-encryption-root datasets.
+#[tokio::test]
+#[ignore]
+async fn test_early_check_non_encryption_root() {
+    use std::process::Command;
+
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+
+    // Create an encrypted parent
+    let parent_name = format!("{}/enc_parent", pool.name());
+    let parent = DatasetName::new(&parent_name).unwrap();
+    let key = EncryptionKey::from_bytes([0xAA; 32]);
+    zfs_create_encrypted(&parent, &key).expect("Failed to create encrypted parent");
+
+    // Create a child that inherits encryption (NOT an encryption root)
+    let child_name = format!("{}/enc_parent/child", pool.name());
+    let output = Command::new("pfexec")
+        .args(["zfs", "create", &child_name])
+        .output()
+        .expect("Failed to run zfs create");
+    assert!(output.status.success(), "Failed to create child dataset");
+
+    // Try to run the channel program on the child - should fail early
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
+        &child_name,
+        &"bb".repeat(32),
+        &[("test:prop", "value")],
+    );
+
+    let result = execute_channel_program(pool.name(), &script);
+    assert!(result.is_ok(), "Channel program should complete");
+    let output = result.unwrap();
+    assert!(
+        output.contains("__zfs_op_error__"),
+        "Should indicate error: {}",
+        output
+    );
+    assert!(
+        output.contains("not an encryption root"),
+        "Error should mention 'not an encryption root': {}",
+        output
+    );
+}
+
+/// Test that early validation catches key-not-loaded condition.
+#[tokio::test]
+#[ignore]
+async fn test_early_check_key_not_loaded() {
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+
+    let dataset_name = format!("{}/key_unloaded", pool.name());
+    let dataset = DatasetName::new(&dataset_name).unwrap();
+    let key = EncryptionKey::from_bytes([0xCC; 32]);
+
+    // Create an encrypted dataset
+    zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");
+
+    // Unload the key
+    common::zfs_unload_key(&dataset).expect("Failed to unload key");
+
+    // Try to run the channel program - should fail early
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
+        &dataset_name,
+        &"dd".repeat(32),
+        &[("test:prop", "value")],
+    );
+
+    let result = execute_channel_program(pool.name(), &script);
+    assert!(result.is_ok(), "Channel program should complete");
+    let output = result.unwrap();
+    assert!(
+        output.contains("__zfs_op_error__"),
+        "Should indicate error: {}",
+        output
+    );
+    assert!(
+        output.contains("key is not loaded") || output.contains("keystatus"),
+        "Error should mention key not loaded: {}",
+        output
     );
 }

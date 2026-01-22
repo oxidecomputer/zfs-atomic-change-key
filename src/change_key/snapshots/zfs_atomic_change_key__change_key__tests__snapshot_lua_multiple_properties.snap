@@ -23,6 +23,30 @@ if not zfs.exists(dataset) then
     }
 end
 
+-- Verify dataset is encrypted
+local encryption = zfs.get_prop(dataset, "encryption")
+if encryption == "off" then
+    return {
+        [ERROR] = "Dataset is not encrypted: " .. dataset
+    }
+end
+
+-- Verify this dataset is an encryption root (not inheriting encryption)
+local encroot = zfs.get_prop(dataset, "encryptionroot")
+if encroot ~= dataset then
+    return {
+        [ERROR] = "Dataset is not an encryption root (inherits from " .. encroot .. "): " .. dataset
+    }
+end
+
+-- Verify the encryption key is loaded
+local keystatus = zfs.get_prop(dataset, "keystatus")
+if keystatus ~= "available" then
+    return {
+        [ERROR] = "Encryption key is not loaded (keystatus=" .. keystatus .. "): " .. dataset
+    }
+end
+
 -- Phase 1: Read current property values for potential rollback
 -- Note: zfs.get_prop returns two values: (value, source)
 -- - value is nil for unset properties (not "-" like CLI)

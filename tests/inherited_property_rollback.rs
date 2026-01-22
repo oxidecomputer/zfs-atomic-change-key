@@ -14,8 +14,8 @@ mod common;
 
 use std::process::Command;
 
-use common::{execute_channel_program, zfs_create_encrypted, zfs_get_property, TestPool};
-use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
+use common::{execute_channel_program, zfs_create_encrypted, TestPool};
+use zfs_atomic_change_key::{DatasetName, EncryptionKey};
 
 /// Helper to get both value and source of a property.
 ///
@@ -141,17 +141,15 @@ async fn test_rollback_preserves_inherited_property() {
     );
 
     // Now attempt a key change on the child that will FAIL
-    // We'll use the library's test helper to inject an invalid property
-    // that will cause the operation to fail AFTER reading the inherited property
-    let new_key_hex = "33".repeat(32);
+    // We use an invalid key format (too short) to trigger failure at change_key phase
+    // AFTER the properties have been set, exercising the rollback path
+    let invalid_key_hex = "aa"; // Too short - will fail at change_key
     let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
         &child_name,
-        &new_key_hex,
+        invalid_key_hex,
         &[
-            // This property is inherited - the bug will turn it local on rollback
+            // This property is inherited - the bug would turn it local on rollback
             ("oxide:inherited_prop", "new_value_that_will_be_rolled_back"),
-            // This will cause the operation to fail (invalid native property value)
-            ("quota", "notanumber"),
         ],
     );
 
@@ -252,15 +250,15 @@ async fn test_rollback_handles_all_property_sources_correctly() {
     println!("oxide:unset_prop - value: {}", unset_value);
 
     // Attempt operation that will fail and trigger rollback
-    let new_key_hex = "CC".repeat(32);
+    // Use invalid key format to trigger failure at change_key phase
+    let invalid_key_hex = "bb"; // Too short - will fail at change_key
     let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
         &child_name,
-        &new_key_hex,
+        invalid_key_hex,
         &[
             ("oxide:from_parent", "new_inherited"), // Was inherited
             ("oxide:local_prop", "new_local"),      // Was local
             ("oxide:unset_prop", "new_unset"),      // Was unset
-            ("quota", "invalid"),                   // Will fail
         ],
     );
 

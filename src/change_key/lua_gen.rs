@@ -80,7 +80,7 @@ pub(super) fn generate_change_key_lua(
     let keyformat = key.format().as_str();
 
     format!(
-        include_str!("../lua/change_key_with_props.lua"),
+        include_str!("../lua/change_key_with_props.lua.template"),
         dataset = dataset.as_str(),
         new_key = key_lua,
         keyformat = keyformat,

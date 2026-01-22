@@ -418,7 +418,7 @@ pub mod test_helpers {
         };
 
         format!(
-            include_str!("../lua/change_key_with_props.lua"),
+            include_str!("../lua/change_key_with_props.lua.template"),
             dataset = dataset,
             new_key = hex_key,
             keyformat = "hex",

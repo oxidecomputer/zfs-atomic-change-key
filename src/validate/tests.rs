@@ -112,7 +112,7 @@ proptest! {
     #[test]
     fn valid_property_value_roundtrips(s in "[a-zA-Z0-9 _-]{0,50}") {
         if let Ok(val) = PropertyValue::new(&s) {
-            prop_assert_eq!(val.as_str(), s);
+            prop_assert_eq!(val.as_ref(), s);
         }
     }
 }

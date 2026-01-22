@@ -20,37 +20,10 @@ use crate::error::{InvalidProperty, MAX_PROPERTY_NAME_LEN};
 pub struct Property(&'static str);
 
 impl Property {
-    /// Create a new validated property name from a static string.
+    /// Validate a property name string.
     ///
-    /// # Panics
-    ///
-    /// Panics if the name:
-    /// - Is empty
-    /// - Exceeds the maximum length
-    /// - Does not contain exactly one colon (must be `namespace:property` format)
-    /// - Contains invalid characters
-    ///
-    /// Since property names are always static strings known at compile time,
-    /// invalid names are programmer errors and should fail fast.
-    pub fn new(s: &'static str) -> Self {
-        match Self::try_new(s) {
-            Ok(name) => name,
-            Err(e) => panic!("invalid property name: {e}"),
-        }
-    }
-
-    /// Try to create a validated property name, returning an error on invalid input.
-    ///
-    /// Use this when you need to handle validation errors gracefully, such as
-    /// when validating user input or in tests.
-    pub fn try_new(s: &'static str) -> Result<Self, InvalidProperty> {
-        Self::validate(s)?;
-        Ok(Self(s))
-    }
-
-    /// Validate a property name string without creating a `PropertyName`.
-    ///
-    /// This is useful for testing validation logic with arbitrary strings.
+    /// Property names must be in `namespace:property` format with exactly one
+    /// colon, using only alphanumeric characters, `_`, `-`, and `.`.
     pub fn validate(s: &str) -> Result<(), InvalidProperty> {
         if s.is_empty() {
             return Err(InvalidProperty::empty());
@@ -81,11 +54,6 @@ impl Property {
 
         Ok(())
     }
-
-    /// Get the property name as a string slice.
-    pub const fn as_str(&self) -> &'static str {
-        self.0
-    }
 }
 
 impl fmt::Display for Property {
@@ -107,12 +75,11 @@ mod tests {
 
     #[test]
     fn test_valid_property_names() {
-        // These should not panic
-        let _ = Property::new("oxide:epoch");
-        let _ = Property::new("user:custom");
-        let _ = Property::new("my-namespace:my-property");
-        let _ = Property::new("ns_1:prop_2");
-        let _ = Property::new("com.example:setting");
+        assert!(Property::validate("oxide:epoch").is_ok());
+        assert!(Property::validate("user:custom").is_ok());
+        assert!(Property::validate("my-namespace:my-property").is_ok());
+        assert!(Property::validate("ns_1:prop_2").is_ok());
+        assert!(Property::validate("com.example:setting").is_ok());
     }
 
     #[test]

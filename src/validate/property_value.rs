@@ -42,11 +42,6 @@ impl PropertyValue {
 
         Ok(Self(s.to_string()))
     }
-
-    /// Get the property value as a string slice.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl fmt::Display for PropertyValue {

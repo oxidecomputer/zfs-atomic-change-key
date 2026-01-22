@@ -4,8 +4,9 @@
 
 //! Shared test utilities for ZFS integration tests.
 //!
-//! This module contains common helpers used by both `integration_zfs.rs`
-//! and `crash_simulation.rs` to avoid code duplication.
+//! Not all helpers are used by every test file, so we allow dead code.
+
+#![allow(dead_code)]
 
 use std::error::Error;
 use std::process::Command;

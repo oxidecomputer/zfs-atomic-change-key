@@ -9,7 +9,7 @@ fn test_properties_to_lua_table_empty() {
 #[test]
 fn test_properties_to_lua_table_single() {
     let props = vec![ValidatedProperty {
-        name: "oxide:epoch",
+        name: "oxide:epoch".to_string(),
         value: "42".to_string(),
     }];
     let lua = properties_to_lua_table(&props);
@@ -21,11 +21,11 @@ fn test_properties_to_lua_table_single() {
 fn test_properties_to_lua_table_multiple() {
     let props = vec![
         ValidatedProperty {
-            name: "oxide:epoch",
+            name: "oxide:epoch".to_string(),
             value: "1".to_string(),
         },
         ValidatedProperty {
-            name: "oxide:key_id",
+            name: "oxide:key_id".to_string(),
             value: "abc".to_string(),
         },
     ];
@@ -119,11 +119,11 @@ fn test_generate_lua_script_with_properties() {
     let dataset = DatasetName::new("tank/test").unwrap();
     let properties = vec![
         ValidatedProperty {
-            name: "oxide:epoch",
+            name: "oxide:epoch".to_string(),
             value: "42".to_string(),
         },
         ValidatedProperty {
-            name: "oxide:updated_at",
+            name: "oxide:updated_at".to_string(),
             value: "2024-01-15".to_string(),
         },
     ];
@@ -148,11 +148,11 @@ fn test_generate_lua_script_with_rollback_structure() {
     let dataset = DatasetName::new("tank/rollback_test").unwrap();
     let properties = vec![
         ValidatedProperty {
-            name: "oxide:epoch",
+            name: "oxide:epoch".to_string(),
             value: "5".to_string(),
         },
         ValidatedProperty {
-            name: "oxide:updated_at",
+            name: "oxide:updated_at".to_string(),
             value: "2024-03-01".to_string(),
         },
     ];
@@ -206,15 +206,15 @@ fn test_generate_lua_script_rollback_structure() {
     let dataset = DatasetName::new("tank/partial_rollback").unwrap();
     let properties = vec![
         ValidatedProperty {
-            name: "oxide:prop1",
+            name: "oxide:prop1".to_string(),
             value: "val1".to_string(),
         },
         ValidatedProperty {
-            name: "oxide:prop2",
+            name: "oxide:prop2".to_string(),
             value: "val2".to_string(),
         },
         ValidatedProperty {
-            name: "oxide:prop3",
+            name: "oxide:prop3".to_string(),
             value: "val3".to_string(),
         },
     ];
@@ -250,7 +250,7 @@ fn test_generate_lua_script_rollback_structure() {
 fn test_generate_lua_script_single_property() {
     let dataset = DatasetName::new("tank/single").unwrap();
     let properties = vec![ValidatedProperty {
-        name: "oxide:single",
+        name: "oxide:single".to_string(),
         value: "value".to_string(),
     }];
     let script = generate_change_key_lua(
@@ -280,7 +280,7 @@ const SNAPSHOT_TEST_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcde
 fn test_snapshot_lua_single_property() {
     let dataset = DatasetName::new("tank/encrypted").unwrap();
     let properties = vec![ValidatedProperty {
-        name: "oxide:epoch",
+        name: "oxide:epoch".to_string(),
         value: "1".to_string(),
     }];
     let script = generate_change_key_lua(&dataset, SNAPSHOT_TEST_KEY, &properties);
@@ -292,15 +292,15 @@ fn test_snapshot_lua_multiple_properties() {
     let dataset = DatasetName::new("rpool/encrypted/data").unwrap();
     let properties = vec![
         ValidatedProperty {
-            name: "oxide:epoch",
+            name: "oxide:epoch".to_string(),
             value: "42".to_string(),
         },
         ValidatedProperty {
-            name: "oxide:key_id",
+            name: "oxide:key_id".to_string(),
             value: "key-abc-123".to_string(),
         },
         ValidatedProperty {
-            name: "oxide:rotated_at",
+            name: "oxide:rotated_at".to_string(),
             value: "2024-01-15T12:00:00Z".to_string(),
         },
     ];

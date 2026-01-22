@@ -18,12 +18,31 @@ mod common;
 
 use common::{zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_unload_key, TestPool};
 use proptest::prelude::*;
+use std::process::Command;
 use tokio::runtime::Runtime;
 use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
 
 /// Create a tokio runtime for running async code in proptest.
 fn runtime() -> Runtime {
     Runtime::new().expect("Failed to create tokio runtime")
+}
+
+/// Helper to set a property via zfs command (for setup in rollback tests).
+fn set_property_cmd(dataset: &str, name: &str, value: &str) {
+    let output = Command::new("pfexec")
+        .args(["zfs", "set", &format!("{}={}", name, value), dataset])
+        .output()
+        .expect("Failed to run zfs set");
+    assert!(output.status.success(), "zfs set failed: {:?}", output);
+}
+
+/// Helper to get a property via zfs command.
+fn get_property_cmd(dataset: &str, name: &str) -> String {
+    let output = Command::new("pfexec")
+        .args(["zfs", "get", "-H", "-o", "value", name, dataset])
+        .output()
+        .expect("Failed to run zfs get");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
 // Configure proptest for expensive integration tests:
@@ -63,7 +82,8 @@ proptest! {
                 .expect("Failed to create encrypted dataset");
 
             // Change to new key (no properties)
-            change_key_with_properties::<[(&str, &str); 0], &str>(&dataset, &new_key, [])
+            let no_props: [(&'static str, &str); 0] = [];
+            change_key_with_properties(&dataset, &new_key, no_props)
                 .await
                 .expect("Key rotation should succeed");
 
@@ -274,6 +294,208 @@ proptest! {
 }
 
 // ============================================================================
+// Rollback verification tests
+// ============================================================================
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 10,
+        failure_persistence: None,
+        .. ProptestConfig::default()
+    })]
+
+    /// Fuzz rollback behavior: verify original property values are preserved
+    /// exactly when key change fails on an unencrypted dataset.
+    ///
+    /// This tests that random property values are correctly saved and restored
+    /// during rollback, catching any issues with value escaping or handling.
+    #[test]
+    #[ignore]
+    fn fuzz_rollback_preserves_original_values(
+        // Random original values (must not have leading/trailing whitespace)
+        orig_value1 in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,30}[a-zA-Z0-9]",
+        orig_value2 in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,30}[a-zA-Z0-9]",
+        // Random new values that would be set (before failure)
+        new_value1 in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,30}[a-zA-Z0-9]",
+        new_value2 in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,30}[a-zA-Z0-9]",
+    ) {
+        // Skip if values are the same (not a useful test of rollback)
+        prop_assume!(orig_value1 != new_value1);
+        prop_assume!(orig_value2 != new_value2);
+
+        runtime().block_on(async {
+            let pool = TestPool::create().await.expect("Failed to create pool");
+
+            // Create UNENCRYPTED dataset - key change will fail, triggering rollback
+            let dataset_name = format!("{}/rollback_fuzz", pool.name());
+            let output = std::process::Command::new("pfexec")
+                .args(["zfs", "create", &dataset_name])
+                .output()
+                .expect("Failed to run zfs create");
+            prop_assert!(output.status.success(), "Failed to create unencrypted dataset");
+
+            let dataset = DatasetName::new(&dataset_name).unwrap();
+
+            // Set original property values
+            set_property_cmd(&dataset_name, "test:prop1", &orig_value1);
+            set_property_cmd(&dataset_name, "test:prop2", &orig_value2);
+
+            // Attempt key change (will fail on unencrypted dataset)
+            let key = EncryptionKey::from_bytes([0xEE; 32]);
+            let result = change_key_with_properties(&dataset, &key, [
+                ("test:prop1", new_value1.as_str()),
+                ("test:prop2", new_value2.as_str()),
+            ])
+            .await;
+
+            prop_assert!(result.is_err(), "Key change should fail on unencrypted dataset");
+
+            // Verify original values were restored exactly
+            let final1 = zfs_get_property(&dataset, "test:prop1")
+                .expect("Failed to get prop1");
+            let final2 = zfs_get_property(&dataset, "test:prop2")
+                .expect("Failed to get prop2");
+
+            prop_assert_eq!(
+                final1, orig_value1,
+                "Rollback must restore original value exactly"
+            );
+            prop_assert_eq!(
+                final2, orig_value2,
+                "Rollback must restore original value exactly"
+            );
+
+            Ok(())
+        })?;
+    }
+
+    /// Fuzz rollback for newly-created properties (should be removed on rollback).
+    #[test]
+    #[ignore]
+    fn fuzz_rollback_removes_new_properties(
+        new_value in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,30}[a-zA-Z0-9]",
+        prop_num in 0u32..100,  // Use number to make unique property names
+    ) {
+        runtime().block_on(async {
+            let pool = TestPool::create().await.expect("Failed to create pool");
+
+            // Create UNENCRYPTED dataset
+            let dataset_name = format!("{}/new_prop_fuzz", pool.name());
+            let output = std::process::Command::new("pfexec")
+                .args(["zfs", "create", &dataset_name])
+                .output()
+                .expect("Failed to run zfs create");
+            prop_assert!(output.status.success(), "Failed to create dataset");
+
+            let dataset = DatasetName::new(&dataset_name).unwrap();
+            let prop_name = format!("test:newprop{}", prop_num);
+
+            // Verify property does NOT exist (ZFS returns "-" for unset user props)
+            let initial = get_property_cmd(&dataset_name, &prop_name);
+            prop_assert_eq!(initial, "-", "Property should not exist initially");
+
+            // Attempt to set it during a failing key change
+            let key = EncryptionKey::from_bytes([0xFF; 32]);
+
+            // We need to use a static property name, so we'll use a fixed one
+            let result = change_key_with_properties(&dataset, &key, [
+                ("test:brandnew", new_value.as_str()),
+            ])
+            .await;
+
+            prop_assert!(result.is_err(), "Should fail on unencrypted dataset");
+
+            // Property should be unset again (rolled back via inherit)
+            let final_val = get_property_cmd(&dataset_name, "test:brandnew");
+            prop_assert_eq!(
+                final_val, "-",
+                "New property must be removed on rollback"
+            );
+
+            Ok(())
+        })?;
+    }
+}
+
+// ============================================================================
+// Variable-length sequence tests
+// ============================================================================
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 5,  // Fewer cases since each does multiple rotations
+        failure_persistence: None,
+        .. ProptestConfig::default()
+    })]
+
+    /// Fuzz with variable-length sequences of consecutive key rotations.
+    ///
+    /// This tests that the library handles arbitrarily many rotations correctly,
+    /// not just 2-3 as in the fixed tests.
+    #[test]
+    #[ignore]
+    fn fuzz_variable_length_rotation_sequence(
+        rotation_count in 2usize..=7,  // 2-7 rotations
+        base_key_byte in any::<u8>(),
+    ) {
+        runtime().block_on(async {
+            let pool = TestPool::create().await.expect("Failed to create pool");
+            let dataset = DatasetName::new(&format!("{}/seq_fuzz", pool.name())).unwrap();
+
+            // Generate keys for all rotations
+            let initial_key = EncryptionKey::from_bytes([0x00; 32]);
+            let keys: Vec<EncryptionKey> = (0..rotation_count)
+                .map(|i| {
+                    let byte = base_key_byte.wrapping_add(i as u8 + 1);
+                    EncryptionKey::from_bytes([byte; 32])
+                })
+                .collect();
+
+            zfs_create_encrypted(&dataset, &initial_key)
+                .expect("Failed to create dataset");
+
+            // Perform all rotations
+            for (i, key) in keys.iter().enumerate() {
+                let epoch = format!("{}", i + 1);
+                change_key_with_properties(&dataset, key, [("test:epoch", epoch.as_str())])
+                    .await
+                    .expect(&format!("Rotation {} should succeed", i + 1));
+
+                // Verify epoch
+                let actual_epoch = zfs_get_property(&dataset, "test:epoch")
+                    .expect("Failed to get epoch");
+                prop_assert_eq!(
+                    actual_epoch, epoch.clone(),
+                    "Epoch should be {} after rotation {}", epoch, i + 1
+                );
+            }
+
+            // Verify only the final key works
+            zfs_unload_key(&dataset).expect("Failed to unload key");
+
+            // All previous keys (including initial) should fail
+            prop_assert!(
+                zfs_load_key(&dataset, &initial_key).is_err(),
+                "Initial key should not work"
+            );
+            for (i, key) in keys[..keys.len()-1].iter().enumerate() {
+                prop_assert!(
+                    zfs_load_key(&dataset, key).is_err(),
+                    "Key {} should not work", i + 1
+                );
+            }
+
+            // Final key should work
+            let final_key = keys.last().unwrap();
+            zfs_load_key(&dataset, final_key)
+                .expect("Final key should work");
+
+            Ok(())
+        })?;
+    }
+}
+
+// ============================================================================
 // Targeted fuzz tests for edge cases
 // ============================================================================
 
@@ -367,6 +589,104 @@ proptest! {
                 actual, value,
                 "Property value must be preserved exactly"
             );
+
+            Ok(())
+        })?;
+    }
+
+    /// Fuzz "same value" updates where property is set to its current value.
+    ///
+    /// This edge case verifies the operation works even when not changing
+    /// the property value (idempotent behavior).
+    #[test]
+    #[ignore]
+    fn fuzz_same_value_property_update(
+        key_bytes in prop::array::uniform32(any::<u8>()),
+        // Value that will be both original and "new"
+        value in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,30}[a-zA-Z0-9]",
+    ) {
+        let initial_key = EncryptionKey::from_bytes([0x00; 32]);
+        let new_key = EncryptionKey::from_bytes(key_bytes);
+
+        runtime().block_on(async {
+            let pool = TestPool::create().await.expect("Failed to create pool");
+            let dataset = DatasetName::new(&format!("{}/same_val", pool.name())).unwrap();
+
+            zfs_create_encrypted(&dataset, &initial_key)
+                .expect("Failed to create dataset");
+
+            // Set initial property value
+            set_property_cmd(dataset.as_str(), "test:idempotent", &value);
+
+            // Change key while setting property to the SAME value
+            change_key_with_properties(&dataset, &new_key, [
+                ("test:idempotent", value.as_str()),
+            ])
+            .await
+            .expect("Same-value update should succeed");
+
+            // Verify value unchanged
+            let actual = zfs_get_property(&dataset, "test:idempotent")
+                .expect("Failed to get property");
+            prop_assert_eq!(
+                actual, value,
+                "Property value should remain unchanged"
+            );
+
+            // Verify key was changed
+            zfs_unload_key(&dataset).expect("Failed to unload key");
+            zfs_load_key(&dataset, &new_key).expect("New key should work");
+
+            Ok(())
+        })?;
+    }
+
+    /// Fuzz with Unicode property values.
+    ///
+    /// The validation layer allows Unicode in property values (just not control
+    /// characters, quotes, or backslashes). Verify ZFS handles these correctly.
+    #[test]
+    #[ignore]
+    fn fuzz_unicode_property_values(
+        key_bytes in prop::array::uniform32(any::<u8>()),
+        // Unicode values: mix of ASCII and common Unicode chars
+        // Using specific chars rather than arbitrary unicode to avoid control chars
+        prefix in "[a-zA-Z]{1,10}",
+        suffix in "[a-zA-Z]{1,10}",
+    ) {
+        // Test specific unicode strings that should be valid
+        let unicode_parts = ["日本語", "données", "данные", "🔐", "Ω", "∞"];
+
+        runtime().block_on(async {
+            let pool = TestPool::create().await.expect("Failed to create pool");
+            let dataset = DatasetName::new(&format!("{}/unicode", pool.name())).unwrap();
+
+            let initial_key = EncryptionKey::from_bytes([0x00; 32]);
+            let new_key = EncryptionKey::from_bytes(key_bytes);
+
+            zfs_create_encrypted(&dataset, &initial_key)
+                .expect("Failed to create dataset");
+
+            // Pick a unicode part based on key to get some variety
+            let unicode_idx = key_bytes[0] as usize % unicode_parts.len();
+            let unicode_value = format!("{}{}{}", prefix, unicode_parts[unicode_idx], suffix);
+
+            change_key_with_properties(&dataset, &new_key, [
+                ("test:unicode", unicode_value.as_str()),
+            ])
+            .await
+            .expect("Unicode property value should succeed");
+
+            let actual = zfs_get_property(&dataset, "test:unicode")
+                .expect("Failed to get property");
+            prop_assert_eq!(
+                actual, unicode_value,
+                "Unicode value must be preserved exactly"
+            );
+
+            // Verify key changed
+            zfs_unload_key(&dataset).expect("Failed to unload key");
+            zfs_load_key(&dataset, &new_key).expect("New key should work");
 
             Ok(())
         })?;

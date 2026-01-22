@@ -100,7 +100,7 @@ impl std::fmt::Debug for EncryptionKey {
 
 /// A validated (name, value) property pair for internal use.
 struct ValidatedProperty {
-    name: &'static str,
+    name: String,
     value: String,
 }
 
@@ -240,13 +240,14 @@ fn generate_change_key_lua(
 /// # Ok(())
 /// # }
 /// ```
-pub async fn change_key_with_properties<I, V>(
+pub async fn change_key_with_properties<I, K, V>(
     dataset: &DatasetName,
     new_key: &EncryptionKey,
     properties: I,
 ) -> Result<(), ChangeKeyError>
 where
-    I: IntoIterator<Item = (&'static str, V)>,
+    I: IntoIterator<Item = (K, V)>,
+    K: AsRef<str>,
     V: AsRef<str>,
 {
     use crate::validate::{PropertyName, PropertyValue};
@@ -255,13 +256,14 @@ where
     let properties: Vec<ValidatedProperty> = properties
         .into_iter()
         .map(|(name, value)| {
-            PropertyName::validate(name)
+            PropertyName::validate(name.as_ref())
                 .map_err(|e| ChangeKeyError::validation(format!("invalid property name: {e}")))?;
+            let name = name.as_ref();
             let value = value.as_ref();
             PropertyValue::new(value)
                 .map_err(|e| ChangeKeyError::validation(format!("invalid property value: {e}")))?;
             Ok(ValidatedProperty {
-                name,
+                name: name.to_string(),
                 value: value.to_string(),
             })
         })
@@ -312,8 +314,7 @@ async fn change_key_with_channel_program(
     let pool = dataset.pool();
 
     // Generate the Lua script with embedded key
-    let mut lua_script =
-        generate_change_key_lua(dataset, &new_key.expose_secret_hex(), properties);
+    let mut lua_script = generate_change_key_lua(dataset, &new_key.expose_secret_hex(), properties);
 
     // Execute the channel program
     let mut cmd = zfs_program_command(pool.as_str());

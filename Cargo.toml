@@ -5,6 +5,7 @@ edition = "2021"
 rust-version = "1.91"
 license = "MPL-2.0"
 description = "Atomically change ZFS encryption keys with user properties via channel programs"
+repository = "https://github.com/oxidecomputer/zfs-atomic-change-key"
 
 [dependencies]
 hex = "0.4"

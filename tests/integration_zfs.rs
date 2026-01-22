@@ -396,3 +396,353 @@ async fn test_rollback_unsets_newly_created_properties() {
         "Newly created property must be removed (rolled back to unset state) after failure"
     );
 }
+
+/// Test rollback with a MIX of existing properties (restore value) and new properties (inherit).
+///
+/// This is the most complex rollback scenario: some properties existed before and need
+/// their values restored, while others didn't exist and need to be removed via inherit.
+/// The rollback must handle both correctly in the same operation.
+#[tokio::test]
+#[ignore]
+async fn test_rollback_mixed_existing_and_new_properties() {
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+
+    // Create an UNENCRYPTED dataset - key change will fail
+    let dataset_name = format!("{}/mixed_rollback", pool.name());
+    let output = Command::new("pfexec")
+        .args(["zfs", "create", &dataset_name])
+        .output()
+        .expect("Failed to run zfs create");
+    assert!(output.status.success(), "Failed to create unencrypted dataset");
+
+    let dataset = DatasetName::new(&dataset_name).unwrap();
+
+    // Set up mixed initial state:
+    // - oxide:existing1 = has a value (should be RESTORED)
+    // - oxide:existing2 = has a value (should be RESTORED)
+    // - oxide:new1 = unset (should be INHERITED/removed)
+    // - oxide:new2 = unset (should be INHERITED/removed)
+    zfs_set_property(&dataset, "oxide:existing1", "original_value_1")
+        .expect("Failed to set existing1");
+    zfs_set_property(&dataset, "oxide:existing2", "original_value_2")
+        .expect("Failed to set existing2");
+
+    // Verify initial state
+    assert_eq!(zfs_get_property(&dataset, "oxide:existing1").unwrap(), "original_value_1");
+    assert_eq!(zfs_get_property(&dataset, "oxide:existing2").unwrap(), "original_value_2");
+    assert_eq!(zfs_get_property(&dataset, "oxide:new1").unwrap(), "-");
+    assert_eq!(zfs_get_property(&dataset, "oxide:new2").unwrap(), "-");
+
+    // Try to change key with all four properties - this will fail and trigger rollback
+    let key = EncryptionKey::from_bytes([0xDD; 32]);
+    let result = change_key_with_properties(&dataset, &key, [
+        ("oxide:existing1", "changed_value_1"),  // Was set -> restore
+        ("oxide:new1", "brand_new_value_1"),     // Was unset -> inherit
+        ("oxide:existing2", "changed_value_2"),  // Was set -> restore
+        ("oxide:new2", "brand_new_value_2"),     // Was unset -> inherit
+    ])
+    .await;
+
+    // Operation should fail
+    assert!(result.is_err(), "Key change should fail on unencrypted dataset");
+
+    // Verify rollback handled both types correctly:
+    // - Existing properties restored to original values
+    assert_eq!(
+        zfs_get_property(&dataset, "oxide:existing1").unwrap(),
+        "original_value_1",
+        "existing1 must be restored to original value"
+    );
+    assert_eq!(
+        zfs_get_property(&dataset, "oxide:existing2").unwrap(),
+        "original_value_2",
+        "existing2 must be restored to original value"
+    );
+    // - New properties removed (back to unset)
+    assert_eq!(
+        zfs_get_property(&dataset, "oxide:new1").unwrap(),
+        "-",
+        "new1 must be removed (inherited back to unset)"
+    );
+    assert_eq!(
+        zfs_get_property(&dataset, "oxide:new2").unwrap(),
+        "-",
+        "new2 must be removed (inherited back to unset)"
+    );
+}
+
+// ============================================================================
+// Consecutive Operations Tests
+// ============================================================================
+
+/// Test multiple consecutive key rotations work correctly.
+///
+/// Real-world usage involves rotating keys multiple times over the lifetime
+/// of a dataset. Each rotation should work correctly regardless of previous
+/// rotations, and properties should accumulate/update correctly.
+#[tokio::test]
+#[ignore]
+async fn test_consecutive_key_rotations() {
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/consecutive", pool.name())).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0x11; 32]);
+    let key2 = EncryptionKey::from_bytes([0x22; 32]);
+    let key3 = EncryptionKey::from_bytes([0x33; 32]);
+
+    // Create dataset with initial key
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // === First rotation ===
+    change_key_with_properties(&dataset, &key2, [
+        ("oxide:epoch", "1"),
+        ("oxide:rotated_by", "test_rotation_1"),
+    ])
+    .await
+    .expect("First rotation should succeed");
+
+    // Verify first rotation
+    assert_eq!(zfs_get_property(&dataset, "oxide:epoch").unwrap(), "1");
+    assert_eq!(zfs_get_property(&dataset, "oxide:rotated_by").unwrap(), "test_rotation_1");
+
+    zfs_unload_key(&dataset).expect("Failed to unload after first rotation");
+    assert!(zfs_load_key(&dataset, &key1).is_err(), "Old key1 should not work");
+    zfs_load_key(&dataset, &key2).expect("key2 should work after first rotation");
+    zfs_mount(&dataset).expect("Failed to mount");
+
+    // === Second rotation ===
+    change_key_with_properties(&dataset, &key3, [
+        ("oxide:epoch", "2"),                    // Update existing
+        ("oxide:rotated_by", "test_rotation_2"), // Update existing
+        ("oxide:new_in_rotation_2", "hello"),    // Add new property
+    ])
+    .await
+    .expect("Second rotation should succeed");
+
+    // Verify second rotation
+    assert_eq!(zfs_get_property(&dataset, "oxide:epoch").unwrap(), "2");
+    assert_eq!(zfs_get_property(&dataset, "oxide:rotated_by").unwrap(), "test_rotation_2");
+    assert_eq!(zfs_get_property(&dataset, "oxide:new_in_rotation_2").unwrap(), "hello");
+
+    zfs_unload_key(&dataset).expect("Failed to unload after second rotation");
+    assert!(zfs_load_key(&dataset, &key1).is_err(), "Old key1 should not work");
+    assert!(zfs_load_key(&dataset, &key2).is_err(), "Old key2 should not work");
+    zfs_load_key(&dataset, &key3).expect("key3 should work after second rotation");
+    zfs_mount(&dataset).expect("Failed to mount");
+}
+
+/// Test that updating a property to its current value works correctly.
+///
+/// Edge case: what if we "change" a property to the same value it already has?
+#[tokio::test]
+#[ignore]
+async fn test_change_key_with_same_property_value() {
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/same_value", pool.name())).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
+    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Set initial property
+    zfs_set_property(&dataset, "oxide:epoch", "42").expect("Failed to set property");
+
+    // Change key but set the property to the SAME value
+    change_key_with_properties(&dataset, &key2, [("oxide:epoch", "42")])
+        .await
+        .expect("Should succeed even when property value unchanged");
+
+    // Verify property still has the value
+    assert_eq!(zfs_get_property(&dataset, "oxide:epoch").unwrap(), "42");
+
+    // Verify key was changed
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+    assert!(zfs_load_key(&dataset, &key1).is_err(), "Old key should not work");
+    zfs_load_key(&dataset, &key2).expect("New key should work");
+}
+
+// ============================================================================
+// Direct Path Edge Cases
+// ============================================================================
+
+/// Test the direct path (no properties) fails correctly on unencrypted dataset.
+///
+/// This complements test_change_key_on_unencrypted_dataset_fails which uses
+/// the channel program path (with properties).
+#[tokio::test]
+#[ignore]
+async fn test_direct_path_on_unencrypted_dataset_fails() {
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+
+    // Create an unencrypted dataset
+    let dataset_name = format!("{}/unenc_direct", pool.name());
+    let output = Command::new("pfexec")
+        .args(["zfs", "create", &dataset_name])
+        .output()
+        .expect("Failed to run zfs create");
+    assert!(output.status.success(), "Failed to create unencrypted dataset");
+
+    let dataset = DatasetName::new(&dataset_name).unwrap();
+    let key = EncryptionKey::from_bytes([0xFF; 32]);
+
+    // Use the direct path (no properties) - should fail
+    let result =
+        change_key_with_properties::<[(&'static str, &str); 0], &str>(&dataset, &key, []).await;
+
+    let err = result.expect_err("Direct path should fail on unencrypted dataset");
+    let err_msg = err.to_string();
+    assert!(
+        err_msg.contains("unenc_direct"),
+        "Error should contain dataset name: {}",
+        err_msg
+    );
+}
+
+/// Test changing key when the encryption key is currently unloaded.
+///
+/// ZFS requires the key to be loaded to change it. This verifies we get
+/// a sensible error in this case.
+#[tokio::test]
+#[ignore]
+async fn test_change_key_with_key_unloaded_fails() {
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/key_unloaded", pool.name())).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0x11; 32]);
+    let key2 = EncryptionKey::from_bytes([0x22; 32]);
+
+    // Create encrypted dataset
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Unload the key
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+
+    // Try to change the key while it's unloaded - should fail
+    let result =
+        change_key_with_properties::<[(&'static str, &str); 0], &str>(&dataset, &key2, []).await;
+
+    assert!(
+        result.is_err(),
+        "Changing key with key unloaded should fail"
+    );
+
+    // Reload original key to verify dataset is still intact
+    zfs_load_key(&dataset, &key1).expect("Original key should still work");
+}
+
+// ============================================================================
+// Property Value Edge Cases
+// ============================================================================
+
+/// Test that property values with special characters are preserved exactly.
+///
+/// Property values may contain spaces, equals signs, and other characters
+/// that could be mishandled by shell escaping or Lua string handling.
+#[tokio::test]
+#[ignore]
+async fn test_property_values_with_special_characters() {
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/special_chars", pool.name())).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
+    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Test various special characters that might cause issues
+    let test_values = [
+        ("oxide:spaces", "value with spaces"),
+        ("oxide:equals", "key=value"),
+        ("oxide:colons", "time:12:30:45"),
+        ("oxide:slashes", "path/to/something"),
+        ("oxide:mixed", "a=b c:d/e"),
+    ];
+
+    change_key_with_properties(&dataset, &key2, test_values)
+        .await
+        .expect("Key change with special character values should succeed");
+
+    // Verify all values preserved exactly
+    for (name, expected) in test_values {
+        let actual = zfs_get_property(&dataset, name).expect(&format!("Failed to get {}", name));
+        assert_eq!(
+            actual, expected,
+            "Property {} value not preserved: expected '{}', got '{}'",
+            name, expected, actual
+        );
+    }
+
+    // Verify key was changed
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+    zfs_load_key(&dataset, &key2).expect("New key should work");
+}
+
+// ============================================================================
+// Partial Failure Tests (via direct channel program)
+// ============================================================================
+
+/// Test that partial property-set failure correctly rolls back previous properties.
+///
+/// This tests the Lua rollback logic path `rollback(i - 1)` which is triggered
+/// when property N fails after properties 0..N-1 succeeded.
+///
+/// We use the library's actual Lua generation (via test_helpers) but inject
+/// an invalid property name (`:bad` - empty namespace) that ZFS will reject.
+/// This causes the second property set to fail, triggering rollback of the first.
+#[tokio::test]
+#[ignore]
+async fn test_partial_property_set_failure_rollback() {
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let dataset_name = format!("{}/partial_fail", pool.name());
+    let dataset = DatasetName::new(&dataset_name).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0x11; 32]);
+    let key2_hex = "22".repeat(32); // 64 hex chars = 32 bytes
+
+    // Create encrypted dataset
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Set an initial property value we can verify gets rolled back
+    zfs_set_property(&dataset, "test:prop1", "original_value")
+        .expect("Failed to set initial property");
+
+    // Generate a Lua script using the library's actual template, but with
+    // an invalid property injected. We use the native property "quota" with
+    // an invalid value "notanumber" - ZFS rejects this with EINVAL.
+    // This causes the second set_prop to fail, triggering rollback of the first.
+    let script = zfs_atomic_rekey::test_helpers::generate_lua_script_unchecked(
+        &dataset_name,
+        &key2_hex,
+        &[
+            ("test:prop1", "new_value"),  // Valid user property - will succeed
+            ("quota", "notanumber"),      // Native property with invalid value - ZFS rejects
+        ],
+    );
+
+    // Execute the library's generated script
+    let result = execute_channel_program(pool.name(), &script);
+
+    // The channel program should complete (return a result), but indicate failure
+    // because quota with invalid value is rejected by ZFS
+    assert!(result.is_ok(), "Channel program should complete execution");
+    let output = result.unwrap();
+    assert!(
+        output.contains("__zfs_op_error__"),
+        "Should indicate error from invalid property: {}",
+        output
+    );
+    assert!(
+        output.contains("quota"),
+        "Error message should mention the failing property: {}",
+        output
+    );
+
+    // CRITICAL: Verify prop1 was rolled back to original value
+    // This proves the rollback(i - 1) path works correctly
+    let final_value = zfs_get_property(&dataset, "test:prop1").expect("Failed to get property");
+    assert_eq!(
+        final_value, "original_value",
+        "Property must be rolled back after partial set_prop failure"
+    );
+}

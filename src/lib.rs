@@ -59,3 +59,7 @@ pub use error::{
     InvalidPropertyValue, MAX_DATASET_NAME_LEN, MAX_PROPERTY_NAME_LEN, MAX_PROPERTY_VALUE_LEN,
 };
 pub use validate::{DatasetName, PropertyName, PropertyValue, UserProperty};
+
+/// Test helpers for integration tests. Not for public use.
+#[doc(hidden)]
+pub use change_key::test_helpers;

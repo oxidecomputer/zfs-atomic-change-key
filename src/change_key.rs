@@ -336,3 +336,52 @@ async fn change_key_with_channel_program(
 
 #[cfg(test)]
 mod tests;
+
+// =============================================================================
+// Test Helpers (for integration tests)
+// =============================================================================
+
+/// Test utilities for integration tests that need to verify rollback behavior.
+///
+/// This module is intentionally `#[doc(hidden)]` as it bypasses validation
+/// and should only be used in tests.
+#[doc(hidden)]
+pub mod test_helpers {
+    use super::*;
+
+    /// Generate a Lua channel program script with arbitrary properties.
+    ///
+    /// **WARNING**: This bypasses all validation and is only for testing.
+    /// Property names and values are embedded directly into Lua - callers
+    /// must ensure they don't break Lua syntax (no unescaped quotes, etc.)
+    ///
+    /// # Arguments
+    /// * `dataset` - Dataset name (must be valid)
+    /// * `hex_key` - Hex-encoded 32-byte key
+    /// * `properties` - List of (name, value) pairs - NOT validated
+    pub fn generate_lua_script_unchecked(
+        dataset: &str,
+        hex_key: &str,
+        properties: &[(&str, &str)],
+    ) -> String {
+        // Build properties table manually
+        let props_lua = if properties.is_empty() {
+            "{}".to_string()
+        } else {
+            let entries: Vec<String> = properties
+                .iter()
+                .map(|(name, value)| format!("{{ name = \"{}\", value = \"{}\" }}", name, value))
+                .collect();
+            format!("{{\n    {}\n}}", entries.join(",\n    "))
+        };
+
+        format!(
+            include_str!("lua/change_key_with_props.lua"),
+            dataset = dataset,
+            hex_key = hex_key,
+            success_marker = SUCCESS_MARKER,
+            error_marker = ERROR_MARKER,
+            properties_lua = props_lua,
+        )
+    }
+}

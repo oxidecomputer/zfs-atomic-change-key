@@ -37,6 +37,7 @@ use zfs_atomic_change_key::{with_properties, ChangeKeyOptions, DatasetName, KeyM
 /// 1. The key format is correctly changed to "raw"
 /// 2. The raw key can be used to unlock the dataset
 /// 3. The old hex key no longer works
+/// 4. The new key with WRONG format (hex) doesn't work - proves format changed
 #[tokio::test]
 #[ignore]
 async fn test_change_key_to_raw_format() {
@@ -64,16 +65,24 @@ async fn test_change_key_to_raw_format() {
     let value = zfs_get_property(&dataset, "oxide:format").expect("Failed to get property");
     assert_eq!(value, "raw");
 
-    // Verify raw key works
+    // Verify raw key works with raw format
     zfs_unload_key(&dataset).expect("Failed to unload key");
     zfs_load_key_raw(&dataset, &[0xBB; 32]).expect("New raw key should work");
 
-    // Verify old hex key doesn't work
+    // Verify old key doesn't work (different key bytes)
     zfs_unload_key(&dataset).expect("Failed to unload key");
     let old_key = KeyMaterial::hex([0xAA; 32]);
     assert!(
         zfs_load_key(&dataset, &old_key).is_err(),
         "Old hex key should not work"
+    );
+
+    // CRITICAL: Verify new key with WRONG format (hex) doesn't work
+    // This proves the format actually changed, not just the key bytes
+    let new_key_wrong_format = KeyMaterial::hex([0xBB; 32]);
+    assert!(
+        zfs_load_key(&dataset, &new_key_wrong_format).is_err(),
+        "New key with hex format should fail - dataset expects raw format"
     );
 }
 
@@ -167,10 +176,10 @@ async fn test_passphrase_with_pbkdf2iters() {
 }
 
 /// Test that pbkdf2iters validation rejects non-passphrase formats.
-#[tokio::test]
-#[ignore]
-async fn test_pbkdf2iters_requires_passphrase_format() {
-    // This is a validation test, not a real ZFS test
+///
+/// This is a pure validation test - no ZFS operations needed.
+#[test]
+fn test_pbkdf2iters_requires_passphrase_format() {
     let key = KeyMaterial::hex([0xAA; 32]);
     let result = ChangeKeyOptions::new(key).pbkdf2iters(500_000).build();
 
@@ -193,12 +202,15 @@ async fn test_pbkdf2iters_requires_passphrase_format() {
 /// **Note**: keylocation only works via the direct path (no properties)
 /// because the channel program Lua API doesn't support keylocation.
 ///
-/// This verifies that the keylocation property can be changed
-/// along with the key itself.
+/// This verifies that:
+/// 1. The keylocation property is correctly set
+/// 2. ZFS actually uses keylocation to load the key (not just stored as metadata)
 #[tokio::test]
 #[ignore]
 async fn test_keylocation_change() {
-    use std::fs;
+    use std::io::Write;
+    use std::process::Command;
+    use tempfile::NamedTempFile;
 
     let pool = TestPool::create()
         .await
@@ -209,15 +221,16 @@ async fn test_keylocation_change() {
     let key1 = KeyMaterial::hex([0xAA; 32]);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
-    // Write new key to a file (use pool name for uniqueness)
-    let keyfile = format!("/var/tmp/testkey_{}.hex", pool.name());
+    // Create a temp file for the new key (will be cleaned up automatically)
+    let mut keyfile = NamedTempFile::new().expect("Failed to create temp file");
     let key_hex = "bb".repeat(32);
-    fs::write(&keyfile, &key_hex).expect("Failed to write key file");
+    writeln!(keyfile, "{}", key_hex).expect("Failed to write key to file");
+    let keyfile_path = keyfile.path().to_str().unwrap().to_string();
 
     // Change key with keylocation pointing to file (no properties - uses direct path)
     let key2 = KeyMaterial::hex([0xBB; 32]);
     let options = ChangeKeyOptions::new(key2)
-        .keylocation(format!("file://{}", keyfile))
+        .keylocation(format!("file://{}", keyfile_path))
         .build()
         .unwrap();
     let no_props: [(&str, &str); 0] = [];
@@ -225,21 +238,45 @@ async fn test_keylocation_change() {
         .await
         .expect("Key change with keylocation should succeed");
 
-    // Verify keylocation changed
+    // Verify keylocation property was set correctly
     let loc = zfs_get_property(&dataset, "keylocation").expect("Failed to get keylocation");
     assert_eq!(
         loc,
-        format!("file://{}", keyfile),
+        format!("file://{}", keyfile_path),
         "keylocation should point to file"
     );
 
-    // Verify key works
+    // Verify ZFS actually USES keylocation: unload key, then load without providing key
+    // (ZFS should read from the keylocation file)
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    let key2_for_load = KeyMaterial::hex([0xBB; 32]);
-    zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
 
-    // Clean up keyfile
-    let _ = fs::remove_file(&keyfile);
+    let output = Command::new("pfexec")
+        .args(["zfs", "load-key", dataset.as_str()])
+        .output()
+        .expect("Failed to run zfs load-key");
+
+    assert!(
+        output.status.success(),
+        "zfs load-key should succeed by reading from keylocation file: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Double-check: if we corrupt the keyfile, load-key should fail
+    // (This proves ZFS is actually reading from the file)
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+
+    // Overwrite keyfile with wrong key
+    writeln!(keyfile.as_file(), "{}", "cc".repeat(32)).expect("Failed to corrupt keyfile");
+
+    let output = Command::new("pfexec")
+        .args(["zfs", "load-key", dataset.as_str()])
+        .output()
+        .expect("Failed to run zfs load-key");
+
+    assert!(
+        !output.status.success(),
+        "zfs load-key should fail with corrupted keylocation file"
+    );
 }
 
 /// Test round-trip through all key formats (using direct path for passphrase).
@@ -400,13 +437,97 @@ async fn test_passphrase_with_properties_fails() {
     let options = ChangeKeyOptions::new(key2).build().unwrap();
     let result = with_properties(&dataset, &options, [("oxide:test", "value")]).await;
 
+    // Verify it failed AND that it failed for the right reason (channel program error)
+    let err = result.expect_err("Passphrase format with properties should fail");
     assert!(
-        result.is_err(),
-        "Passphrase format with properties should fail (channel program limitation)"
+        err.is_channel_program_error(),
+        "Error should be a channel program error (PBKDF2 limitation), got: {}",
+        err
     );
 
-    // Verify original key still works (nothing changed)
+    // Verify original key still works (rollback occurred)
     zfs_unload_key(&dataset).expect("Failed to unload key");
     let key1_for_load = KeyMaterial::hex([0xAA; 32]);
     zfs_load_key(&dataset, &key1_for_load).expect("Original key should still work");
+}
+
+/// Test passphrase at maximum length (512 characters).
+///
+/// Boundary test for maximum passphrase length.
+#[tokio::test]
+#[ignore]
+async fn test_passphrase_maximum_length() {
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/max_pass", pool.name())).unwrap();
+
+    // Create with hex key
+    let key1 = KeyMaterial::hex([0xAA; 32]);
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
+
+    // Change to maximum length passphrase (no properties - uses direct path)
+    let passphrase = "x".repeat(512); // Exactly 512 characters
+    let key2 = KeyMaterial::passphrase(&passphrase).unwrap();
+    let options = ChangeKeyOptions::new(key2).build().unwrap();
+    let no_props: [(&str, &str); 0] = [];
+    with_properties(&dataset, &options, no_props)
+        .await
+        .expect("Key change with maximum length passphrase should succeed");
+
+    // Verify passphrase works
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+    zfs_load_key_passphrase(&dataset, &passphrase).expect("Maximum length passphrase should work");
+}
+
+/// Test that keylocation with properties is silently ignored.
+///
+/// **API LIMITATION**: When using properties (channel program path),
+/// the keylocation option cannot be applied because the Lua API doesn't
+/// support it. The key change succeeds but keylocation remains unchanged.
+///
+/// This test documents this behavior so users understand the limitation.
+#[tokio::test]
+#[ignore]
+async fn test_keylocation_with_properties_is_ignored() {
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/keyloc_props", pool.name())).unwrap();
+
+    // Create with hex key (default keylocation is "prompt")
+    let key1 = KeyMaterial::hex([0xAA; 32]);
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
+
+    // Verify initial keylocation is "prompt"
+    let initial_loc = zfs_get_property(&dataset, "keylocation").expect("Failed to get keylocation");
+    assert_eq!(initial_loc, "prompt", "Initial keylocation should be 'prompt'");
+
+    // Attempt to change key WITH properties AND keylocation
+    // Since properties forces channel program path, keylocation will be ignored
+    let key2 = KeyMaterial::hex([0xBB; 32]);
+    let options = ChangeKeyOptions::new(key2)
+        .keylocation("file:///nonexistent/path".to_string())
+        .build()
+        .unwrap();
+    with_properties(&dataset, &options, [("oxide:test", "value")])
+        .await
+        .expect("Key change should succeed (keylocation silently ignored)");
+
+    // Verify the key was actually changed
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+    let key2_for_load = KeyMaterial::hex([0xBB; 32]);
+    zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
+
+    // Verify the property was set
+    let prop_val = zfs_get_property(&dataset, "oxide:test").expect("Failed to get property");
+    assert_eq!(prop_val, "value", "Property should be set");
+
+    // CRITICAL: Verify keylocation was NOT changed (still "prompt")
+    // This documents the limitation that keylocation is ignored with properties
+    let final_loc = zfs_get_property(&dataset, "keylocation").expect("Failed to get keylocation");
+    assert_eq!(
+        final_loc, "prompt",
+        "keylocation should remain 'prompt' - it's silently ignored when using properties"
+    );
 }

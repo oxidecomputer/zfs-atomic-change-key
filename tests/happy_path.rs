@@ -12,7 +12,7 @@ use common::{
     dataset_has_property, zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_mount,
     zfs_set_property, zfs_unload_key, TestPool,
 };
-use zfs_atomic_change_key::{with_properties, ChangeKeyOptions, DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 
 /// Test key-only change (no properties) using the direct `zfs change-key` path.
 ///
@@ -32,11 +32,8 @@ async fn test_change_key_only_no_properties() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Change key WITHOUT any properties (uses direct zfs change-key path)
-    let no_props: [(&str, &str); 0] = [];
-    let options = ChangeKeyOptions::new(KeyMaterial::hex([0x22; 32]))
-        .build()
-        .unwrap();
-    with_properties(&dataset, &options, no_props)
+    dataset
+        .change_key(KeyMaterial::hex([0x22; 32]))
         .await
         .expect("Failed to change key");
 
@@ -74,19 +71,12 @@ async fn test_with_properties() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Change key with new properties
-    let options = ChangeKeyOptions::new(KeyMaterial::hex([0xBB; 32]))
-        .build()
-        .unwrap();
-    with_properties(
-        &dataset,
-        &options,
-        [
-            ("myapp:key_version", "2"),
-            ("myapp:rotated_at", "2024-02-01"),
-        ],
-    )
-    .await
-    .expect("Failed to change key");
+    dataset
+        .change_key(KeyMaterial::hex([0xBB; 32]))
+        .property("myapp:key_version", "2")
+        .property("myapp:rotated_at", "2024-02-01")
+        .await
+        .expect("Failed to change key");
 
     // Verify properties updated
     assert!(
@@ -139,19 +129,12 @@ async fn test_consecutive_key_rotations() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // === First rotation ===
-    let options = ChangeKeyOptions::new(KeyMaterial::hex([0x22; 32]))
-        .build()
-        .unwrap();
-    with_properties(
-        &dataset,
-        &options,
-        [
-            ("oxide:epoch", "1"),
-            ("oxide:rotated_by", "test_rotation_1"),
-        ],
-    )
-    .await
-    .expect("First rotation should succeed");
+    dataset
+        .change_key(KeyMaterial::hex([0x22; 32]))
+        .property("oxide:epoch", "1")
+        .property("oxide:rotated_by", "test_rotation_1")
+        .await
+        .expect("First rotation should succeed");
 
     // Verify first rotation
     assert_eq!(zfs_get_property(&dataset, "oxide:epoch").unwrap(), "1");
@@ -169,20 +152,13 @@ async fn test_consecutive_key_rotations() {
     zfs_mount(&dataset).expect("Failed to mount");
 
     // === Second rotation ===
-    let options = ChangeKeyOptions::new(KeyMaterial::hex([0x33; 32]))
-        .build()
-        .unwrap();
-    with_properties(
-        &dataset,
-        &options,
-        [
-            ("oxide:epoch", "2"),                    // Update existing
-            ("oxide:rotated_by", "test_rotation_2"), // Update existing
-            ("oxide:new_in_rotation_2", "hello"),    // Add new property
-        ],
-    )
-    .await
-    .expect("Second rotation should succeed");
+    dataset
+        .change_key(KeyMaterial::hex([0x33; 32]))
+        .property("oxide:epoch", "2") // Update existing
+        .property("oxide:rotated_by", "test_rotation_2") // Update existing
+        .property("oxide:new_in_rotation_2", "hello") // Add new property
+        .await
+        .expect("Second rotation should succeed");
 
     // Verify second rotation
     assert_eq!(zfs_get_property(&dataset, "oxide:epoch").unwrap(), "2");
@@ -228,10 +204,9 @@ async fn test_change_key_with_same_property_value() {
     zfs_set_property(&dataset, "oxide:epoch", "42").expect("Failed to set property");
 
     // Change key but set the property to the SAME value
-    let options = ChangeKeyOptions::new(KeyMaterial::hex([0xBB; 32]))
-        .build()
-        .unwrap();
-    with_properties(&dataset, &options, [("oxide:epoch", "42")])
+    dataset
+        .change_key(KeyMaterial::hex([0xBB; 32]))
+        .property("oxide:epoch", "42")
         .await
         .expect("Should succeed even when property value unchanged");
 
@@ -295,19 +270,12 @@ async fn test_key_rotation_only_changes_specified_properties() {
     let before = get_all_properties(dataset.as_str());
 
     // Rotate key and change ONLY myapp:will_change and add myapp:new_prop
-    let options = ChangeKeyOptions::new(KeyMaterial::hex([0x22; 32]))
-        .build()
-        .unwrap();
-    with_properties(
-        &dataset,
-        &options,
-        [
-            ("myapp:will_change", "new_value"),
-            ("myapp:new_prop", "brand_new"),
-        ],
-    )
-    .await
-    .expect("Key rotation should succeed");
+    dataset
+        .change_key(KeyMaterial::hex([0x22; 32]))
+        .property("myapp:will_change", "new_value")
+        .property("myapp:new_prop", "brand_new")
+        .await
+        .expect("Key rotation should succeed");
 
     // Capture ALL properties after the operation
     let after = get_all_properties(dataset.as_str());
@@ -422,10 +390,8 @@ async fn test_key_rotation_preserves_keylocation() {
     );
 
     // Rotate the key
-    let key2 = KeyMaterial::hex([0xBB; 32]);
-    let no_props: [(&str, &str); 0] = [];
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    with_properties(&dataset, &options, no_props)
+    dataset
+        .change_key(KeyMaterial::hex([0xBB; 32]))
         .await
         .expect("Key rotation should succeed");
 

@@ -314,27 +314,30 @@ fn test_very_long_inputs() {
     let long_valid = format!("tank/{}", "a".repeat(200));
     assert!(DatasetName::new(&long_valid).is_ok());
 
-    // Long property value within limit (MAX_PROPERTY_VALUE_LEN = 8192)
-    let long_value = "x".repeat(8192);
+    // Long property value within limit (MAX_PROPERTY_VALUE_LEN = 8191)
+    let long_value = "x".repeat(8191);
     assert!(PropertyValue::new(&long_value).is_ok());
 
     // Exceeding limits should fail
-    let too_long_value = "x".repeat(8193);
+    let too_long_value = "x".repeat(8192);
     assert!(PropertyValue::new(&too_long_value).is_err());
 
-    let too_long_dataset = "a".repeat(257); // MAX_DATASET_NAME_LEN = 256
+    let too_long_dataset = "a".repeat(256); // MAX_DATASET_NAME_LEN = 255
     assert!(DatasetName::new(&too_long_dataset).is_err());
 }
 
 #[test]
 fn test_special_zfs_characters() {
-    // @ is allowed in dataset names (for snapshots)
-    assert!(DatasetName::new("tank/data@snap").is_ok());
+    // @ is NOT allowed - snapshots cannot have their encryption key changed
+    assert!(DatasetName::new("tank/data@snap").is_err());
 
-    // : is allowed in dataset names (for bookmarks)
-    assert!(DatasetName::new("tank/data:bookmark").is_ok());
+    // # is NOT allowed - bookmarks cannot have their encryption key changed
+    assert!(DatasetName::new("tank/data#bookmark").is_err());
 
-    // But / at start/end is not allowed
+    // : IS allowed in dataset names (valid ZFS character)
+    assert!(DatasetName::new("tank/data:suffix").is_ok());
+
+    // / at start/end is not allowed
     assert!(DatasetName::new("/tank/data").is_err());
     assert!(DatasetName::new("tank/data/").is_err());
 }

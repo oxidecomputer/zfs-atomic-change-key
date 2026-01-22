@@ -57,7 +57,10 @@ impl PropertyName {
         }
 
         if s.len() > MAX_PROPERTY_NAME_LEN {
-            return Err(InvalidPropertyName::too_long(s.len(), MAX_PROPERTY_NAME_LEN));
+            return Err(InvalidPropertyName::too_long(
+                s.len(),
+                MAX_PROPERTY_NAME_LEN,
+            ));
         }
 
         // Must contain exactly one colon (namespace:property format)

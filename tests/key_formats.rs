@@ -29,7 +29,7 @@ use common::{
     zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_load_key_passphrase,
     zfs_load_key_raw, zfs_unload_key, TestPool,
 };
-use zfs_atomic_change_key::{with_properties, ChangeKeyOptions, DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 
 /// Test changing from hex key to raw key format.
 ///
@@ -51,9 +51,9 @@ async fn test_change_key_to_raw_format() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // Change to raw format
-    let key2 = KeyMaterial::raw([0xBB; 32]);
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    with_properties(&dataset, &options, [("oxide:format", "raw")])
+    dataset
+        .change_key(KeyMaterial::raw([0xBB; 32]))
+        .property("oxide:format", "raw")
         .await
         .expect("Key change to raw format should succeed");
 
@@ -108,10 +108,8 @@ async fn test_change_key_to_passphrase_format() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // Change to passphrase format (no properties - uses direct path)
-    let key2 = KeyMaterial::passphrase("my-secure-passphrase-for-testing").unwrap();
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    let no_props: [(&str, &str); 0] = [];
-    with_properties(&dataset, &options, no_props)
+    dataset
+        .change_key(KeyMaterial::passphrase("my-secure-passphrase-for-testing").unwrap())
         .await
         .expect("Key change to passphrase format should succeed");
 
@@ -155,13 +153,9 @@ async fn test_passphrase_with_pbkdf2iters() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // Change to passphrase with custom iterations (no properties - uses direct path)
-    let key2 = KeyMaterial::passphrase("another-test-passphrase").unwrap();
-    let options = ChangeKeyOptions::new(key2)
+    dataset
+        .change_key(KeyMaterial::passphrase("another-test-passphrase").unwrap())
         .pbkdf2iters(500_000)
-        .build()
-        .unwrap();
-    let no_props: [(&str, &str); 0] = [];
-    with_properties(&dataset, &options, no_props)
         .await
         .expect("Key change with pbkdf2iters should succeed");
 
@@ -171,25 +165,33 @@ async fn test_passphrase_with_pbkdf2iters() {
 
     // Verify passphrase works
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    zfs_load_key_passphrase(&dataset, "another-test-passphrase")
-        .expect("Passphrase should work");
+    zfs_load_key_passphrase(&dataset, "another-test-passphrase").expect("Passphrase should work");
 }
 
 /// Test that pbkdf2iters validation rejects non-passphrase formats.
 ///
 /// This is a pure validation test - no ZFS operations needed.
-#[test]
-fn test_pbkdf2iters_requires_passphrase_format() {
-    let key = KeyMaterial::hex([0xAA; 32]);
-    let result = ChangeKeyOptions::new(key).pbkdf2iters(500_000).build();
+#[tokio::test]
+async fn test_pbkdf2iters_requires_passphrase_format() {
+    // Create a minimal dataset name for testing (validation happens before ZFS operations)
+    let dataset = DatasetName::new("tank/test").unwrap();
+
+    let result = dataset
+        .change_key(KeyMaterial::hex([0xAA; 32]))
+        .pbkdf2iters(500_000)
+        .execute()
+        .await;
 
     assert!(
         result.is_err(),
         "pbkdf2iters with hex format should fail validation"
     );
 
-    let key = KeyMaterial::raw([0xAA; 32]);
-    let result = ChangeKeyOptions::new(key).pbkdf2iters(500_000).build();
+    let result = dataset
+        .change_key(KeyMaterial::raw([0xAA; 32]))
+        .pbkdf2iters(500_000)
+        .execute()
+        .await;
 
     assert!(
         result.is_err(),
@@ -228,13 +230,9 @@ async fn test_keylocation_change() {
     let keyfile_path = keyfile.path().to_str().unwrap().to_string();
 
     // Change key with keylocation pointing to file (no properties - uses direct path)
-    let key2 = KeyMaterial::hex([0xBB; 32]);
-    let options = ChangeKeyOptions::new(key2)
+    dataset
+        .change_key(KeyMaterial::hex([0xBB; 32]))
         .keylocation(format!("file://{}", keyfile_path))
-        .build()
-        .unwrap();
-    let no_props: [(&str, &str); 0] = [];
-    with_properties(&dataset, &options, no_props)
         .await
         .expect("Key change with keylocation should succeed");
 
@@ -292,25 +290,22 @@ async fn test_key_format_round_trip() {
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/round_trip", pool.name())).unwrap();
 
-    let no_props: [(&str, &str); 0] = [];
-
     // Start with hex
     let key1 = KeyMaterial::hex([0x11; 32]);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
     assert_eq!(zfs_get_property(&dataset, "keyformat").unwrap(), "hex");
 
     // Change to raw (can use channel program path)
-    let key2 = KeyMaterial::raw([0x22; 32]);
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    with_properties(&dataset, &options, [("oxide:step", "1")])
+    dataset
+        .change_key(KeyMaterial::raw([0x22; 32]))
+        .property("oxide:step", "1")
         .await
         .expect("Change to raw should succeed");
     assert_eq!(zfs_get_property(&dataset, "keyformat").unwrap(), "raw");
 
     // Change to passphrase (must use direct path)
-    let key3 = KeyMaterial::passphrase("round-trip-test-passphrase").unwrap();
-    let options = ChangeKeyOptions::new(key3).build().unwrap();
-    with_properties(&dataset, &options, no_props)
+    dataset
+        .change_key(KeyMaterial::passphrase("round-trip-test-passphrase").unwrap())
         .await
         .expect("Change to passphrase should succeed");
     assert_eq!(
@@ -319,9 +314,9 @@ async fn test_key_format_round_trip() {
     );
 
     // Change back to hex (can use channel program path)
-    let key4 = KeyMaterial::hex([0x44; 32]);
-    let options = ChangeKeyOptions::new(key4).build().unwrap();
-    with_properties(&dataset, &options, [("oxide:step", "3")])
+    dataset
+        .change_key(KeyMaterial::hex([0x44; 32]))
+        .property("oxide:step", "3")
         .await
         .expect("Change back to hex should succeed");
     assert_eq!(zfs_get_property(&dataset, "keyformat").unwrap(), "hex");
@@ -350,10 +345,8 @@ async fn test_passphrase_with_special_characters() {
     // Change to passphrase with special characters (no properties - uses direct path)
     // Note: The passphrase validation allows most printable characters
     let passphrase = "P@ssw0rd!With-Special_Chars.123";
-    let key2 = KeyMaterial::passphrase(passphrase).unwrap();
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    let no_props: [(&str, &str); 0] = [];
-    with_properties(&dataset, &options, no_props)
+    dataset
+        .change_key(KeyMaterial::passphrase(passphrase).unwrap())
         .await
         .expect("Key change with special character passphrase should succeed");
 
@@ -377,10 +370,8 @@ async fn test_passphrase_minimum_length() {
 
     // Change to minimum length passphrase (no properties - uses direct path)
     let passphrase = "12345678"; // Exactly 8 characters
-    let key2 = KeyMaterial::passphrase(passphrase).unwrap();
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    let no_props: [(&str, &str); 0] = [];
-    with_properties(&dataset, &options, no_props)
+    dataset
+        .change_key(KeyMaterial::passphrase(passphrase).unwrap())
         .await
         .expect("Key change with minimum length passphrase should succeed");
 
@@ -399,10 +390,7 @@ fn test_passphrase_too_short_rejected() {
     );
 
     let result = KeyMaterial::passphrase("1234567"); // 7 characters
-    assert!(
-        result.is_err(),
-        "Passphrase of 7 chars should be rejected"
-    );
+    assert!(result.is_err(), "Passphrase of 7 chars should be rejected");
 }
 
 /// Test that passphrase longer than 512 characters is rejected at validation.
@@ -434,9 +422,10 @@ async fn test_passphrase_with_properties_fails() {
 
     // Attempt to use passphrase format WITH properties - this should fail
     // because the channel program cannot perform PBKDF2 derivation
-    let key2 = KeyMaterial::passphrase("test-passphrase").unwrap();
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    let result = with_properties(&dataset, &options, [("oxide:test", "value")]).await;
+    let result = dataset
+        .change_key(KeyMaterial::passphrase("test-passphrase").unwrap())
+        .property("oxide:test", "value")
+        .await;
 
     // Verify it failed AND that it failed for the right reason (channel program error)
     let err = result.expect_err("Passphrase format with properties should fail");
@@ -469,10 +458,8 @@ async fn test_passphrase_maximum_length() {
 
     // Change to maximum length passphrase (no properties - uses direct path)
     let passphrase = "x".repeat(512); // Exactly 512 characters
-    let key2 = KeyMaterial::passphrase(&passphrase).unwrap();
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    let no_props: [(&str, &str); 0] = [];
-    with_properties(&dataset, &options, no_props)
+    dataset
+        .change_key(KeyMaterial::passphrase(&passphrase).unwrap())
         .await
         .expect("Key change with maximum length passphrase should succeed");
 
@@ -502,16 +489,17 @@ async fn test_keylocation_with_properties_is_ignored() {
 
     // Verify initial keylocation is "prompt"
     let initial_loc = zfs_get_property(&dataset, "keylocation").expect("Failed to get keylocation");
-    assert_eq!(initial_loc, "prompt", "Initial keylocation should be 'prompt'");
+    assert_eq!(
+        initial_loc, "prompt",
+        "Initial keylocation should be 'prompt'"
+    );
 
     // Attempt to change key WITH properties AND keylocation
     // Since properties forces channel program path, keylocation will be ignored
-    let key2 = KeyMaterial::hex([0xBB; 32]);
-    let options = ChangeKeyOptions::new(key2)
-        .keylocation("file:///nonexistent/path".to_string())
-        .build()
-        .unwrap();
-    with_properties(&dataset, &options, [("oxide:test", "value")])
+    dataset
+        .change_key(KeyMaterial::hex([0xBB; 32]))
+        .keylocation("file:///nonexistent/path")
+        .property("oxide:test", "value")
         .await
         .expect("Key change should succeed (keylocation silently ignored)");
 

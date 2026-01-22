@@ -11,7 +11,7 @@
 mod common;
 
 use common::{zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_unload_key, TestPool};
-use zfs_atomic_change_key::{with_properties, ChangeKeyOptions, DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 
 /// Test that property values with special characters are preserved exactly.
 ///
@@ -39,8 +39,9 @@ async fn test_property_values_with_special_characters() {
         ("oxide:mixed", "a=b c:d/e"),
     ];
 
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    with_properties(&dataset, &options, test_values)
+    dataset
+        .change_key(key2)
+        .properties(test_values)
         .await
         .expect("Key change with special character values should succeed");
 
@@ -77,8 +78,9 @@ async fn test_empty_property_value() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Set a property to empty string
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    with_properties(&dataset, &options, [("oxide:empty", "")])
+    dataset
+        .change_key(key2)
+        .property("oxide:empty", "")
         .await
         .expect("Key change with empty property value should succeed");
 
@@ -109,8 +111,9 @@ async fn test_single_property() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Set exactly one property
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    with_properties(&dataset, &options, [("oxide:only", "single")])
+    dataset
+        .change_key(key2)
+        .property("oxide:only", "single")
         .await
         .expect("Key change with single property should succeed");
 
@@ -150,8 +153,9 @@ async fn test_unicode_property_values() {
         ("oxide:math", "∑∏∫∂√∞"),
     ];
 
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    with_properties(&dataset, &options, test_values)
+    dataset
+        .change_key(key2)
+        .properties(test_values)
         .await
         .expect("Key change with Unicode values should succeed");
 
@@ -210,7 +214,11 @@ async fn test_max_properties_max_sizes() {
             let prefix = format!("test:{}", i);
             let padding_len = MAX_PROPERTY_NAME_LEN - prefix.len();
             let name = format!("{}{}", prefix, "p".repeat(padding_len));
-            assert_eq!(name.len(), MAX_PROPERTY_NAME_LEN, "Name should be max length");
+            assert_eq!(
+                name.len(),
+                MAX_PROPERTY_NAME_LEN,
+                "Name should be max length"
+            );
             (name, max_value.clone())
         })
         .collect();
@@ -233,8 +241,7 @@ async fn test_max_properties_max_sizes() {
     );
 
     // This should succeed without hitting resource limits
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    let result = with_properties(&dataset, &options, prop_refs).await;
+    let result = dataset.change_key(key2).properties(prop_refs).await;
 
     match &result {
         Ok(()) => println!("Success!"),
@@ -246,8 +253,8 @@ async fn test_max_properties_max_sizes() {
     // Spot-check a few properties to verify they were set correctly
     for i in [0, MAX_PROPERTIES / 2, MAX_PROPERTIES - 1] {
         let (name, _) = &properties[i];
-        let actual = zfs_get_property(&dataset, name)
-            .expect(&format!("Failed to get property {}", i));
+        let actual =
+            zfs_get_property(&dataset, name).expect(&format!("Failed to get property {}", i));
         assert_eq!(
             actual.len(),
             MAX_PROPERTY_VALUE_LEN,

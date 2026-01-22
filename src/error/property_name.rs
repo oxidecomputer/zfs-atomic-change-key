@@ -35,7 +35,9 @@ pub enum InvalidPropertyName {
     #[error("property name is too long ({len} bytes, max {max})")]
     TooLong { len: usize, max: usize },
 
-    #[error("property name '{name}' must be in 'namespace:property' format with exactly one colon")]
+    #[error(
+        "property name '{name}' must be in 'namespace:property' format with exactly one colon"
+    )]
     MissingOrMultipleColons { name: String },
 
     #[error("property name '{name}' has empty namespace or property component")]

@@ -14,7 +14,7 @@ mod common;
 use std::process::Command;
 
 use common::{zfs_create_encrypted, zfs_load_key, zfs_unload_key, TestPool};
-use zfs_atomic_change_key::{with_properties, ChangeKeyOptions, DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 
 #[tokio::test]
 #[ignore]
@@ -23,11 +23,8 @@ async fn test_change_key_nonexistent_dataset_fails() {
         .await
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/nonexistent_xyz", pool.name())).unwrap();
-    let key = KeyMaterial::hex([0; 32]);
-    let options = ChangeKeyOptions::new(key).build().unwrap();
 
-    let no_props: [(&str, &str); 0] = [];
-    let result = with_properties(&dataset, &options, no_props).await;
+    let result = dataset.change_key(KeyMaterial::hex([0; 32])).await;
 
     let err = result.expect_err("Should fail on nonexistent dataset");
     let err_msg = err.to_string();
@@ -60,10 +57,11 @@ async fn test_change_key_on_unencrypted_dataset_fails() {
 
     // Try to change key on it (with properties, so channel program path)
     let dataset = DatasetName::new(&dataset_name).unwrap();
-    let key = KeyMaterial::hex([0; 32]);
-    let options = ChangeKeyOptions::new(key).build().unwrap();
 
-    let result = with_properties(&dataset, &options, [("oxide:epoch", "1")]).await;
+    let result = dataset
+        .change_key(KeyMaterial::hex([0; 32]))
+        .property("oxide:epoch", "1")
+        .await;
 
     let err = result.expect_err("Should fail on unencrypted dataset");
     let err_msg = err.to_string();
@@ -97,12 +95,9 @@ async fn test_direct_path_on_unencrypted_dataset_fails() {
     );
 
     let dataset = DatasetName::new(&dataset_name).unwrap();
-    let key = KeyMaterial::hex([0xFF; 32]);
-    let options = ChangeKeyOptions::new(key).build().unwrap();
 
     // Use the direct path (no properties) - should fail
-    let no_props: [(&str, &str); 0] = [];
-    let result = with_properties(&dataset, &options, no_props).await;
+    let result = dataset.change_key(KeyMaterial::hex([0xFF; 32])).await;
 
     let err = result.expect_err("Direct path should fail on unencrypted dataset");
     let err_msg = err.to_string();
@@ -135,9 +130,7 @@ async fn test_change_key_with_key_unloaded_fails() {
     zfs_unload_key(&dataset).expect("Failed to unload key");
 
     // Try to change the key while it's unloaded - should fail
-    let options = ChangeKeyOptions::new(key2).build().unwrap();
-    let no_props: [(&str, &str); 0] = [];
-    let result = with_properties(&dataset, &options, no_props).await;
+    let result = dataset.change_key(key2).await;
 
     assert!(
         result.is_err(),

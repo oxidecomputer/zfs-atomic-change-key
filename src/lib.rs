@@ -19,18 +19,16 @@
 //! # Example
 //!
 //! ```no_run
-//! use zfs_atomic_change_key::{DatasetName, KeyMaterial, ChangeKeyOptions};
+//! use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let dataset = DatasetName::new("tank/secure-data")?;
-//! let new_key = KeyMaterial::hex([0x01; 32]);
-//! let options = ChangeKeyOptions::new_key(new_key).build()?;
 //!
 //! // Rotate the key atomically with property updates
-//! zfs_atomic_change_key::with_properties(&dataset, &options, [
-//!     ("oxide:epoch", "2"),
-//!     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
-//! ]).await?;
+//! dataset.change_key(KeyMaterial::hex([0x01; 32]))
+//!     .property("oxide:epoch", "2")
+//!     .property("oxide:rotated_at", "2024-01-15T12:00:00Z")
+//!     .await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -53,9 +51,7 @@ pub mod error;
 mod execute;
 mod validate;
 
-pub use change_key::{
-    with_properties, ChangeKeyOptions, ChangeKeyOptionsBuilder, KeyFormat, KeyMaterial,
-};
+pub use change_key::{ChangeKeyBuilder, KeyFormat, KeyMaterial};
 pub use error::{
     ChangeKeyError, CommandFailureInfo, ExecutionError, InvalidDatasetName, InvalidPropertyName,
     InvalidPropertyValue, ValidationError, MAX_DATASET_NAME_LEN, MAX_PROPERTIES,

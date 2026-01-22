@@ -26,7 +26,10 @@ impl PropertyValue {
     /// Returns an error if the value contains unsafe characters.
     pub fn new(s: &str) -> Result<Self, InvalidPropertyValue> {
         if s.len() > MAX_PROPERTY_VALUE_LEN {
-            return Err(InvalidPropertyValue::too_long(s.len(), MAX_PROPERTY_VALUE_LEN));
+            return Err(InvalidPropertyValue::too_long(
+                s.len(),
+                MAX_PROPERTY_VALUE_LEN,
+            ));
         }
 
         // Check for unsafe characters

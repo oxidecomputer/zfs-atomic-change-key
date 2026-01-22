@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
-use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 
 /// Test pool that cleans up on drop.
 struct BenchPool {
@@ -88,7 +88,7 @@ impl Drop for BenchPool {
 }
 
 /// Create an encrypted dataset.
-fn create_encrypted_dataset(dataset: &str, key: &EncryptionKey) -> Result<(), Box<dyn Error>> {
+fn create_encrypted_dataset(dataset: &str, key: &KeyMaterial) -> Result<(), Box<dyn Error>> {
     let mut child = Command::new("pfexec")
         .args([
             "zfs",
@@ -172,8 +172,7 @@ fn bench_key_rotation_by_property_count(c: &mut Criterion) {
             BenchmarkId::new("properties", prop_count),
             &prop_count,
             |b, &prop_count| {
-                let initial_key = EncryptionKey::from_bytes([0x00; 32]);
-                let new_key = EncryptionKey::from_bytes([0xFF; 32]);
+                let initial_key = KeyMaterial::hex([0x00; 32]);
 
                 // Build property list
                 let properties: Vec<(&'static str, &'static str)> = BENCH_PROPS[..prop_count]
@@ -195,7 +194,9 @@ fn bench_key_rotation_by_property_count(c: &mut Criterion) {
                         // Timed: key rotation
                         let start = Instant::now();
                         rt.block_on(async {
-                            with_properties(&dataset, &new_key, properties.clone())
+                            dataset
+                                .change_key(KeyMaterial::hex([0xFF; 32]))
+                                .properties(properties.clone())
                                 .await
                                 .expect("Key rotation failed");
                         });
@@ -227,8 +228,7 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
 
     // Direct path: no properties (uses `zfs change-key` directly)
     group.bench_function("direct_path_no_properties", |b| {
-        let initial_key = EncryptionKey::from_bytes([0x11; 32]);
-        let new_key = EncryptionKey::from_bytes([0x22; 32]);
+        let initial_key = KeyMaterial::hex([0x11; 32]);
 
         b.iter_custom(|iters| {
             let mut total = Duration::ZERO;
@@ -242,7 +242,8 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
 
                 let start = Instant::now();
                 rt.block_on(async {
-                    with_properties::<[(&str, &str); 0], &str, &str>(&dataset, &new_key, [])
+                    dataset
+                        .change_key(KeyMaterial::hex([0x22; 32]))
                         .await
                         .expect("Key rotation failed");
                 });
@@ -257,8 +258,7 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
 
     // Channel program path: with 1 property (uses ZFS channel program)
     group.bench_function("channel_program_1_property", |b| {
-        let initial_key = EncryptionKey::from_bytes([0x33; 32]);
-        let new_key = EncryptionKey::from_bytes([0x44; 32]);
+        let initial_key = KeyMaterial::hex([0x33; 32]);
 
         b.iter_custom(|iters| {
             let mut total = Duration::ZERO;
@@ -272,7 +272,9 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
 
                 let start = Instant::now();
                 rt.block_on(async {
-                    with_properties(&dataset, &new_key, [("bench:epoch", "1")])
+                    dataset
+                        .change_key(KeyMaterial::hex([0x44; 32]))
+                        .property("bench:epoch", "1")
                         .await
                         .expect("Key rotation failed");
                 });

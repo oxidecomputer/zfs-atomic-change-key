@@ -29,7 +29,9 @@ use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 #[tokio::test]
 #[ignore]
 async fn test_sync_operations_commit_immediately() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/txg_test", pool.name())).unwrap();
     let original_key = KeyMaterial::hex([0x11; 32]);
     let new_key = KeyMaterial::hex([0x22; 32]);
@@ -68,7 +70,10 @@ return {{ success = true }}
 
     // Execute the failing script - it fails due to undefined function
     let result = execute_channel_program(pool.name(), &failing_script);
-    assert!(result.is_err(), "Script with deliberate failure should fail");
+    assert!(
+        result.is_err(),
+        "Script with deliberate failure should fail"
+    );
 
     // The property WAS set (sync operations commit immediately)
     let marker_result = dataset_has_property(&dataset, "test:marker", "key_changed");

@@ -43,10 +43,7 @@ impl ChangeKeyError {
         }
     }
 
-    pub(crate) fn channel_program(
-        dataset: impl Into<String>,
-        err: ChannelProgramError,
-    ) -> Self {
+    pub(crate) fn channel_program(dataset: impl Into<String>, err: ChannelProgramError) -> Self {
         Self {
             dataset: dataset.into(),
             err: ChangeKeyErrorRaw::ChannelProgramError(err),

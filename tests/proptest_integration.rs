@@ -20,7 +20,7 @@ use common::{zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_unload_ke
 use proptest::prelude::*;
 use std::process::Command;
 use tokio::runtime::Runtime;
-use zfs_atomic_change_key::{with_properties, ChangeKeyOptions, DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 
 /// Create a tokio runtime for running async code in proptest.
 fn runtime() -> Runtime {
@@ -80,10 +80,8 @@ proptest! {
                 .expect("Failed to create encrypted dataset");
 
             // Change to new key (no properties)
-            let new_key = KeyMaterial::hex(new_key_bytes);
-            let options = ChangeKeyOptions::new(new_key).build().unwrap();
-            let no_props: [(&'static str, &str); 0] = [];
-            with_properties(&dataset, &options, no_props)
+            dataset
+                .change_key(KeyMaterial::hex(new_key_bytes))
                 .await
                 .expect("Key rotation should succeed");
 
@@ -127,14 +125,12 @@ proptest! {
                 .expect("Failed to create encrypted dataset");
 
             // Change key with random property values
-            let new_key = KeyMaterial::hex(key_bytes);
-            let options = ChangeKeyOptions::new(new_key).build().unwrap();
-            with_properties(&dataset, &options, [
-                ("test:prop1", value1.as_str()),
-                ("test:prop2", value2.as_str()),
-            ])
-            .await
-            .expect("Key rotation with properties should succeed");
+            dataset
+                .change_key(KeyMaterial::hex(key_bytes))
+                .property("test:prop1", value1.as_str())
+                .property("test:prop2", value2.as_str())
+                .await
+                .expect("Key rotation with properties should succeed");
 
             // Verify properties are set exactly
             let actual1 = zfs_get_property(&dataset, "test:prop1")
@@ -202,9 +198,9 @@ proptest! {
                 .collect();
 
             // Change key with generated properties
-            let new_key = KeyMaterial::hex(key_bytes);
-            let options = ChangeKeyOptions::new(new_key).build().unwrap();
-            with_properties(&dataset, &options, properties.clone())
+            dataset
+                .change_key(KeyMaterial::hex(key_bytes))
+                .properties(properties.clone())
                 .await
                 .expect("Key rotation should succeed");
 
@@ -252,23 +248,23 @@ proptest! {
                 .expect("Failed to create encrypted dataset");
 
             // First rotation
-            let key1 = KeyMaterial::hex(key1_bytes);
-            let options1 = ChangeKeyOptions::new(key1).build().unwrap();
-            with_properties(&dataset, &options1, [("test:epoch", "1")])
+            dataset
+                .change_key(KeyMaterial::hex(key1_bytes))
+                .property("test:epoch", "1")
                 .await
                 .expect("First rotation should succeed");
 
             // Second rotation
-            let key2 = KeyMaterial::hex(key2_bytes);
-            let options2 = ChangeKeyOptions::new(key2).build().unwrap();
-            with_properties(&dataset, &options2, [("test:epoch", "2")])
+            dataset
+                .change_key(KeyMaterial::hex(key2_bytes))
+                .property("test:epoch", "2")
                 .await
                 .expect("Second rotation should succeed");
 
             // Third rotation
-            let key3 = KeyMaterial::hex(key3_bytes);
-            let options3 = ChangeKeyOptions::new(key3).build().unwrap();
-            with_properties(&dataset, &options3, [("test:epoch", "3")])
+            dataset
+                .change_key(KeyMaterial::hex(key3_bytes))
+                .property("test:epoch", "3")
                 .await
                 .expect("Third rotation should succeed");
 
@@ -351,13 +347,11 @@ proptest! {
             set_property_cmd(&dataset_name, "test:prop2", &orig_value2);
 
             // Attempt key change (will fail on unencrypted dataset)
-            let key = KeyMaterial::hex([0xEE; 32]);
-            let options = ChangeKeyOptions::new(key).build().unwrap();
-            let result = with_properties(&dataset, &options, [
-                ("test:prop1", new_value1.as_str()),
-                ("test:prop2", new_value2.as_str()),
-            ])
-            .await;
+            let result = dataset
+                .change_key(KeyMaterial::hex([0xEE; 32]))
+                .property("test:prop1", new_value1.as_str())
+                .property("test:prop2", new_value2.as_str())
+                .await;
 
             prop_assert!(result.is_err(), "Key change should fail on unencrypted dataset");
 
@@ -406,14 +400,11 @@ proptest! {
             prop_assert_eq!(initial, "-", "Property should not exist initially");
 
             // Attempt to set it during a failing key change
-            let key = KeyMaterial::hex([0xFF; 32]);
-            let options = ChangeKeyOptions::new(key).build().unwrap();
-
             // We need to use a static property name, so we'll use a fixed one
-            let result = with_properties(&dataset, &options, [
-                ("test:brandnew", new_value.as_str()),
-            ])
-            .await;
+            let result = dataset
+                .change_key(KeyMaterial::hex([0xFF; 32]))
+                .property("test:brandnew", new_value.as_str())
+                .await;
 
             prop_assert!(result.is_err(), "Should fail on unencrypted dataset");
 
@@ -469,9 +460,9 @@ proptest! {
             // Perform all rotations
             for (i, key_bytes) in key_bytes_list.iter().enumerate() {
                 let epoch = format!("{}", i + 1);
-                let key = KeyMaterial::hex(*key_bytes);
-                let options = ChangeKeyOptions::new(key).build().unwrap();
-                with_properties(&dataset, &options, [("test:epoch", epoch.as_str())])
+                dataset
+                    .change_key(KeyMaterial::hex(*key_bytes))
+                    .property("test:epoch", epoch.as_str())
                     .await
                     .expect(&format!("Rotation {} should succeed", i + 1));
 
@@ -548,12 +539,11 @@ proptest! {
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create encrypted dataset");
 
-            let options = ChangeKeyOptions::new(new_key).build().unwrap();
-            with_properties(&dataset, &options, [
-                ("test:special", value.as_str()),
-            ])
-            .await
-            .expect("Key rotation with special chars should succeed");
+            dataset
+                .change_key(new_key)
+                .property("test:special", value.as_str())
+                .await
+                .expect("Key rotation with special chars should succeed");
 
             let actual = zfs_get_property(&dataset, "test:special")
                 .expect("Failed to get property");
@@ -590,12 +580,11 @@ proptest! {
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create encrypted dataset");
 
-            let options = ChangeKeyOptions::new(new_key).build().unwrap();
-            with_properties(&dataset, &options, [
-                ("test:longval", value.as_str()),
-            ])
-            .await
-            .expect("Key rotation with long value should succeed");
+            dataset
+                .change_key(new_key)
+                .property("test:longval", value.as_str())
+                .await
+                .expect("Key rotation with long value should succeed");
 
             let actual = zfs_get_property(&dataset, "test:longval")
                 .expect("Failed to get property");
@@ -636,13 +625,11 @@ proptest! {
             set_property_cmd(dataset.as_str(), "test:idempotent", &value);
 
             // Change key while setting property to the SAME value
-            let new_key = KeyMaterial::hex(key_bytes);
-            let options = ChangeKeyOptions::new(new_key).build().unwrap();
-            with_properties(&dataset, &options, [
-                ("test:idempotent", value.as_str()),
-            ])
-            .await
-            .expect("Same-value update should succeed");
+            dataset
+                .change_key(KeyMaterial::hex(key_bytes))
+                .property("test:idempotent", value.as_str())
+                .await
+                .expect("Same-value update should succeed");
 
             // Verify value unchanged
             let actual = zfs_get_property(&dataset, "test:idempotent")
@@ -689,13 +676,11 @@ proptest! {
             let unicode_idx = key_bytes[0] as usize % unicode_parts.len();
             let unicode_value = format!("{}{}{}", prefix, unicode_parts[unicode_idx], suffix);
 
-            let new_key = KeyMaterial::hex(key_bytes);
-            let options = ChangeKeyOptions::new(new_key).build().unwrap();
-            with_properties(&dataset, &options, [
-                ("test:unicode", unicode_value.as_str()),
-            ])
-            .await
-            .expect("Unicode property value should succeed");
+            dataset
+                .change_key(KeyMaterial::hex(key_bytes))
+                .property("test:unicode", unicode_value.as_str())
+                .await
+                .expect("Unicode property value should succeed");
 
             let actual = zfs_get_property(&dataset, "test:unicode")
                 .expect("Failed to get property");
@@ -744,13 +729,11 @@ proptest! {
             let before = get_all_properties(dataset.as_str());
 
             // Rotate key, changing ONLY test:changed
-            let new_key = KeyMaterial::hex(key_bytes);
-            let options = ChangeKeyOptions::new(new_key).build().unwrap();
-            with_properties(&dataset, &options, [
-                ("test:changed", new_value.as_str()),
-            ])
-            .await
-            .expect("Key rotation should succeed");
+            dataset
+                .change_key(KeyMaterial::hex(key_bytes))
+                .property("test:changed", new_value.as_str())
+                .await
+                .expect("Key rotation should succeed");
 
             // Capture ALL properties after
             let after = get_all_properties(dataset.as_str());

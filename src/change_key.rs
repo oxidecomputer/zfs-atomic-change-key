@@ -177,6 +177,275 @@ impl std::fmt::Debug for KeyMaterial {
     }
 }
 
+// =============================================================================
+// Change Key Builder (Fluent API)
+// =============================================================================
+
+/// Builder for atomic key change operations with optional property updates.
+///
+/// Created by calling [`DatasetName::change_key`]. Supports a fluent API for
+/// configuring the key change operation, then awaited to execute.
+///
+/// # Example
+///
+/// ```no_run
+/// use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+///
+/// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+/// let dataset = DatasetName::new("tank/encrypted")?;
+///
+/// // Simple key change
+/// dataset.change_key(KeyMaterial::hex([0xAA; 32])).await?;
+///
+/// // Key change with properties
+/// dataset.change_key(KeyMaterial::hex([0xBB; 32]))
+///     .property("oxide:epoch", "2")
+///     .property("oxide:rotated_at", "2024-01-15")
+///     .await?;
+///
+/// // Passphrase with custom PBKDF2 iterations
+/// dataset.change_key(KeyMaterial::passphrase("secure-passphrase")?)
+///     .pbkdf2iters(500_000)
+///     .await?;
+/// # Ok(())
+/// # }
+/// ```
+pub struct ChangeKeyBuilder<'a> {
+    dataset: &'a DatasetName,
+    key: KeyMaterial,
+    keylocation: Option<String>,
+    pbkdf2iters: Option<u32>,
+    load_key_first: bool,
+    properties: Vec<(String, String)>,
+}
+
+impl<'a> ChangeKeyBuilder<'a> {
+    /// Create a new builder for changing a dataset's encryption key.
+    fn new(dataset: &'a DatasetName, key: KeyMaterial) -> Self {
+        Self {
+            dataset,
+            key,
+            keylocation: None,
+            pbkdf2iters: None,
+            load_key_first: false,
+            properties: Vec::new(),
+        }
+    }
+
+    /// Add a single property to set atomically with the key change.
+    ///
+    /// Property names must be in `namespace:property` format (e.g., `oxide:epoch`).
+    ///
+    /// Can be chained multiple times:
+    /// ```no_run
+    /// # use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let dataset = DatasetName::new("tank/test")?;
+    /// dataset.change_key(KeyMaterial::hex([0xAA; 32]))
+    ///     .property("oxide:epoch", "2")
+    ///     .property("oxide:rotated_at", "2024-01-15")
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn property(mut self, name: impl AsRef<str>, value: impl AsRef<str>) -> Self {
+        self.properties
+            .push((name.as_ref().to_string(), value.as_ref().to_string()));
+        self
+    }
+
+    /// Add multiple properties to set atomically with the key change.
+    ///
+    /// Accepts any iterator of `(name, value)` pairs:
+    /// ```no_run
+    /// # use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let dataset = DatasetName::new("tank/test")?;
+    /// dataset.change_key(KeyMaterial::hex([0xAA; 32]))
+    ///     .properties([
+    ///         ("oxide:epoch", "2"),
+    ///         ("oxide:rotated_at", "2024-01-15"),
+    ///     ])
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn properties<I, K, V>(mut self, props: I) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        for (name, value) in props {
+            self.properties
+                .push((name.as_ref().to_string(), value.as_ref().to_string()));
+        }
+        self
+    }
+
+    /// Set the key location (e.g., "prompt", "file:///path/to/key", "https://...").
+    ///
+    /// Valid values:
+    /// - `"prompt"` - prompt for key on stdin
+    /// - `"file:///path/to/keyfile"` - read key from file
+    /// - `"https://..."` - fetch key from URL
+    ///
+    /// **Note**: keylocation only works via the direct path (no properties).
+    /// If properties are specified, keylocation will be silently ignored.
+    pub fn keylocation(mut self, loc: impl Into<String>) -> Self {
+        self.keylocation = Some(loc.into());
+        self
+    }
+
+    /// Set the PBKDF2 iteration count for passphrase keys.
+    ///
+    /// Only valid when using `KeyMaterial::Passphrase`. The default is 350,000.
+    /// Higher values increase security but slow down key derivation.
+    ///
+    /// **Note**: pbkdf2iters only works via the direct path (no properties).
+    /// Passphrase format cannot be used with the channel program path.
+    pub fn pbkdf2iters(mut self, iters: u32) -> Self {
+        self.pbkdf2iters = Some(iters);
+        self
+    }
+
+    /// Load the encryption key before changing (-l flag).
+    ///
+    /// Use this when the key is not currently loaded and the dataset has
+    /// a keylocation that can provide the old key (e.g., file://).
+    pub fn load_key_first(mut self) -> Self {
+        self.load_key_first = true;
+        self
+    }
+
+    /// Execute the key change operation.
+    ///
+    /// This validates all options and performs the key change atomically.
+    /// If properties are specified, they are set in the same transaction
+    /// as the key change via a ZFS channel program.
+    pub async fn execute(self) -> Result<(), ChangeKeyError> {
+        use crate::validate::{PropertyName, PropertyValue};
+
+        // Validate keylocation format if specified
+        if let Some(ref loc) = self.keylocation {
+            if !is_valid_keylocation(loc) {
+                return Err(ChangeKeyError::validation(
+                    ValidationError::InvalidKeylocation { value: loc.clone() },
+                ));
+            }
+        }
+
+        // Validate pbkdf2iters is only used with passphrase
+        if self.pbkdf2iters.is_some() && !matches!(self.key, KeyMaterial::Passphrase(_)) {
+            return Err(ChangeKeyError::validation(
+                ValidationError::Pbkdf2ItersRequiresPassphrase,
+            ));
+        }
+
+        // Validate and collect properties
+        let properties: Vec<ValidatedProperty> = self
+            .properties
+            .into_iter()
+            .map(|(name, value)| {
+                PropertyName::validate(&name).map_err(|e| {
+                    ChangeKeyError::validation(ValidationError::PropertyName {
+                        name: name.clone(),
+                        source: e,
+                    })
+                })?;
+                PropertyValue::new(&value).map_err(|e| {
+                    ChangeKeyError::validation(ValidationError::PropertyValue {
+                        value: value.clone(),
+                        source: e,
+                    })
+                })?;
+                Ok(ValidatedProperty { name, value })
+            })
+            .collect::<Result<Vec<_>, ChangeKeyError>>()?;
+
+        // Check property count limit to ensure channel program stays within resource limits
+        if properties.len() > MAX_PROPERTIES {
+            return Err(ChangeKeyError::validation(
+                ValidationError::TooManyProperties {
+                    count: properties.len(),
+                    max: MAX_PROPERTIES,
+                },
+            ));
+        }
+
+        // If no properties, use direct `zfs change-key` (simpler, no channel program overhead)
+        if properties.is_empty() {
+            return change_key_direct(
+                self.dataset,
+                &self.key,
+                self.keylocation.as_deref(),
+                self.pbkdf2iters,
+                self.load_key_first,
+            )
+            .await;
+        }
+
+        // With properties, use channel program for atomic key+properties update
+        change_key_with_channel_program(self.dataset, &self.key, &properties).await
+    }
+}
+
+impl<'a> std::future::IntoFuture for ChangeKeyBuilder<'a> {
+    type Output = Result<(), ChangeKeyError>;
+    type IntoFuture =
+        std::pin::Pin<Box<dyn std::future::Future<Output = Self::Output> + Send + 'a>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.execute())
+    }
+}
+
+impl std::fmt::Debug for ChangeKeyBuilder<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChangeKeyBuilder")
+            .field("dataset", &self.dataset)
+            .field("key", &self.key)
+            .field("keylocation", &self.keylocation)
+            .field("pbkdf2iters", &self.pbkdf2iters)
+            .field("load_key_first", &self.load_key_first)
+            .field("properties", &self.properties)
+            .finish()
+    }
+}
+
+// =============================================================================
+// DatasetName Extension for Fluent API
+// =============================================================================
+
+impl DatasetName {
+    /// Start building a key change operation for this dataset.
+    ///
+    /// Returns a [`ChangeKeyBuilder`] that can be configured with properties
+    /// and options, then awaited to execute.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+    ///
+    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+    /// let dataset = DatasetName::new("tank/encrypted")?;
+    ///
+    /// // Simple key change
+    /// dataset.change_key(KeyMaterial::hex([0xAA; 32])).await?;
+    ///
+    /// // With properties
+    /// dataset.change_key(KeyMaterial::hex([0xBB; 32]))
+    ///     .property("oxide:epoch", "2")
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn change_key(&self, key: KeyMaterial) -> ChangeKeyBuilder<'_> {
+        ChangeKeyBuilder::new(self, key)
+    }
+}
+
 /// Escape a string for safe embedding in a Lua double-quoted string.
 fn escape_lua_string(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
@@ -198,146 +467,6 @@ fn escape_lua_string(s: &str) -> String {
         }
     }
     result
-}
-
-// =============================================================================
-// Change Key Options
-// =============================================================================
-
-/// Options for a ZFS change-key operation.
-///
-/// Use [`ChangeKeyOptions::new`] to create options with the new key material,
-/// then chain builder methods to configure additional options.
-///
-/// # Example
-///
-/// ```
-/// use zfs_atomic_change_key::{KeyMaterial, ChangeKeyOptions};
-///
-/// // Simple key change
-/// let key = KeyMaterial::hex([0xAA; 32]);
-/// let options = ChangeKeyOptions::new(key).build().unwrap();
-///
-/// // Passphrase with custom PBKDF2 iterations
-/// let key = KeyMaterial::passphrase("my-secure-passphrase").unwrap();
-/// let options = ChangeKeyOptions::new(key)
-///     .pbkdf2iters(500_000)
-///     .build()
-///     .unwrap();
-/// ```
-pub struct ChangeKeyOptions {
-    key: KeyMaterial,
-    keylocation: Option<String>,
-    pbkdf2iters: Option<u32>,
-    load_key_first: bool,
-}
-
-impl ChangeKeyOptions {
-    /// Create options for changing to a new encryption key.
-    pub fn new(key: KeyMaterial) -> ChangeKeyOptionsBuilder {
-        ChangeKeyOptionsBuilder {
-            key,
-            keylocation: None,
-            pbkdf2iters: None,
-            load_key_first: false,
-        }
-    }
-
-    /// Get the key material.
-    pub fn key(&self) -> &KeyMaterial {
-        &self.key
-    }
-
-    /// Get the keylocation setting, if specified.
-    pub fn keylocation(&self) -> Option<&str> {
-        self.keylocation.as_deref()
-    }
-
-    /// Get the PBKDF2 iteration count, if specified.
-    pub fn pbkdf2iters(&self) -> Option<u32> {
-        self.pbkdf2iters
-    }
-
-    /// Whether to load the key before changing (-l flag).
-    pub fn load_key_first(&self) -> bool {
-        self.load_key_first
-    }
-}
-
-impl std::fmt::Debug for ChangeKeyOptions {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ChangeKeyOptions")
-            .field("key", &self.key)
-            .field("keylocation", &self.keylocation)
-            .field("pbkdf2iters", &self.pbkdf2iters)
-            .field("load_key_first", &self.load_key_first)
-            .finish()
-    }
-}
-
-/// Builder for [`ChangeKeyOptions`].
-pub struct ChangeKeyOptionsBuilder {
-    key: KeyMaterial,
-    keylocation: Option<String>,
-    pbkdf2iters: Option<u32>,
-    load_key_first: bool,
-}
-
-impl ChangeKeyOptionsBuilder {
-    /// Set the key location (e.g., "prompt", "file:///path/to/key", "https://...").
-    ///
-    /// Valid values:
-    /// - `"prompt"` - prompt for key on stdin
-    /// - `"file:///path/to/keyfile"` - read key from file
-    /// - `"https://..."` - fetch key from URL
-    pub fn keylocation(mut self, loc: impl Into<String>) -> Self {
-        self.keylocation = Some(loc.into());
-        self
-    }
-
-    /// Set the PBKDF2 iteration count for passphrase keys.
-    ///
-    /// Only valid when using `KeyMaterial::Passphrase`. The default is 350,000.
-    /// Higher values increase security but slow down key derivation.
-    pub fn pbkdf2iters(mut self, iters: u32) -> Self {
-        self.pbkdf2iters = Some(iters);
-        self
-    }
-
-    /// Load the encryption key before changing (-l flag).
-    ///
-    /// Use this when the key is not currently loaded and the dataset has
-    /// a keylocation that can provide the old key (e.g., file://).
-    pub fn load_key_first(mut self) -> Self {
-        self.load_key_first = true;
-        self
-    }
-
-    /// Build the options, validating all settings.
-    pub fn build(self) -> Result<ChangeKeyOptions, ValidationError> {
-        // Validate keylocation format if specified
-        if let Some(ref loc) = self.keylocation {
-            if !is_valid_keylocation(loc) {
-                return Err(ValidationError::InvalidKeylocation {
-                    value: loc.clone(),
-                });
-            }
-        }
-
-        // Validate pbkdf2iters is only used with passphrase
-        if self.pbkdf2iters.is_some() {
-            if !matches!(self.key, KeyMaterial::Passphrase(_)) {
-                return Err(ValidationError::Pbkdf2ItersRequiresPassphrase);
-            }
-        }
-
-        Ok(ChangeKeyOptions {
-            key: self.key,
-            keylocation: self.keylocation,
-            pbkdf2iters: self.pbkdf2iters,
-            load_key_first: self.load_key_first,
-        })
-    }
 }
 
 /// Validate that a keylocation value is valid.
@@ -423,135 +552,8 @@ fn generate_change_key_lua(
 }
 
 // =============================================================================
-// Public API
+// Internal Implementation Functions
 // =============================================================================
-
-/// Atomically change the encryption key and set user properties.
-///
-/// This operation uses a ZFS channel program to ensure the key change and all
-/// property updates occur in the same transaction group (txg), providing
-/// atomicity guarantees.
-///
-/// # Operation Order
-///
-/// Properties are set BEFORE the key change to enable application-level rollback:
-///
-/// 1. Read current values of all properties (saved for potential rollback)
-/// 2. Set all properties to new values
-///    - If any property set fails → rollback all properties set so far, return error
-/// 3. Change encryption key (point of no return)
-///    - If key change fails → rollback all properties, return error
-/// 4. Return success
-///
-/// This ensures that if any operation fails, properties are restored to their
-/// original values. The key change is the final, irreversible operation.
-///
-/// # Atomicity Guarantees
-///
-/// - **Application-level rollback**: If any operation fails, all property changes
-///   are rolled back to their original values (best effort).
-/// - **Crash atomicity**: If the system crashes before the transaction group (txg)
-///   commits, no changes persist. This is guaranteed by ZFS.
-/// - **Isolation**: No other admin operations can interfere during execution.
-///   This is guaranteed by ZFS channel programs.
-///
-/// Note: The key change itself cannot be rolled back once it succeeds.
-///
-/// # Arguments
-///
-/// * `dataset` - A validated dataset name
-/// * `options` - Key change options (key material, keylocation, pbkdf2iters, etc.)
-/// * `properties` - Iterator of `(name, value)` tuples for properties to set.
-///   Names must be static strings in `namespace:property` format.
-///   Values can be any string type.
-///
-/// # Errors
-///
-/// Returns [`ChangeKeyError`] if:
-/// - A property name or value is invalid
-/// - The `zfs program` command fails to execute
-/// - The dataset does not exist
-/// - The dataset is not encrypted
-/// - Any property fails to be set (properties set before the failure are rolled back)
-/// - The key change operation fails (all properties are rolled back)
-///
-/// # Security
-///
-/// The key is embedded in a dynamically-generated Lua script and piped to
-/// `zfs program` via stdin. The key never appears in process argument lists.
-/// The dataset name and property names/values are validated to prevent Lua
-/// injection attacks.
-///
-/// # Example
-///
-/// ```no_run
-/// use zfs_atomic_change_key::{DatasetName, KeyMaterial, ChangeKeyOptions};
-///
-/// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-/// let key = KeyMaterial::hex([0x01; 32]);
-/// let options = ChangeKeyOptions::new_key(key).build()?;
-/// let dataset = DatasetName::new("tank/encrypted")?;
-///
-/// zfs_atomic_change_key::with_properties(&dataset, &options, [
-///     ("oxide:epoch", "2"),
-///     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
-/// ]).await?;
-/// # Ok(())
-/// # }
-/// ```
-pub async fn with_properties<I, K, V>(
-    dataset: &DatasetName,
-    options: &ChangeKeyOptions,
-    properties: I,
-) -> Result<(), ChangeKeyError>
-where
-    I: IntoIterator<Item = (K, V)>,
-    K: AsRef<str>,
-    V: AsRef<str>,
-{
-    use crate::validate::{PropertyName, PropertyValue};
-
-    // Validate and collect properties
-    let properties: Vec<ValidatedProperty> = properties
-        .into_iter()
-        .map(|(name, value)| {
-            let name_str = name.as_ref();
-            PropertyName::validate(name_str).map_err(|e| {
-                ChangeKeyError::validation(ValidationError::PropertyName {
-                    name: name_str.to_string(),
-                    source: e,
-                })
-            })?;
-            let value_str = value.as_ref();
-            PropertyValue::new(value_str).map_err(|e| {
-                ChangeKeyError::validation(ValidationError::PropertyValue {
-                    value: value_str.to_string(),
-                    source: e,
-                })
-            })?;
-            Ok(ValidatedProperty {
-                name: name_str.to_string(),
-                value: value_str.to_string(),
-            })
-        })
-        .collect::<Result<Vec<_>, ChangeKeyError>>()?;
-
-    // Check property count limit to ensure channel program stays within resource limits
-    if properties.len() > MAX_PROPERTIES {
-        return Err(ChangeKeyError::validation(ValidationError::TooManyProperties {
-            count: properties.len(),
-            max: MAX_PROPERTIES,
-        }));
-    }
-
-    // If no properties, use direct `zfs change-key` (simpler, no channel program overhead)
-    if properties.is_empty() {
-        return change_key_direct(dataset, options).await;
-    }
-
-    // With properties, use channel program for atomic key+properties update
-    change_key_with_channel_program(dataset, options, &properties).await
-}
 
 /// Change encryption key directly via `zfs change-key` command.
 ///
@@ -559,12 +561,21 @@ where
 /// The key is piped via stdin to avoid exposure in process arguments.
 async fn change_key_direct(
     dataset: &DatasetName,
-    options: &ChangeKeyOptions,
+    key: &KeyMaterial,
+    keylocation: Option<&str>,
+    pbkdf2iters: Option<u32>,
+    load_key_first: bool,
 ) -> Result<(), ChangeKeyError> {
     // Format the key for stdin
-    let mut stdin_data = format_key_for_stdin(options.key());
+    let mut stdin_data = format_key_for_stdin(key);
 
-    let mut cmd = zfs_change_key_command(dataset.as_str(), options);
+    let mut cmd = zfs_change_key_command(
+        dataset.as_str(),
+        key,
+        keylocation,
+        pbkdf2iters,
+        load_key_first,
+    );
     let result = execute_with_stdin(&mut cmd, &stdin_data).await;
 
     // Zeroize stdin data immediately after use
@@ -579,10 +590,9 @@ async fn change_key_direct(
 /// This path is used when properties need to be updated atomically with the key change.
 async fn change_key_with_channel_program(
     dataset: &DatasetName,
-    options: &ChangeKeyOptions,
+    key: &KeyMaterial,
     properties: &[ValidatedProperty],
 ) -> Result<(), ChangeKeyError> {
-    let key = options.key();
     let pool = dataset.pool();
 
     // Generate the Lua script with embedded key

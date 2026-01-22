@@ -23,7 +23,10 @@ use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 /// - "local" if property is set on this dataset
 /// - "inherited from <parent>" if inherited
 /// - "-" if property is unset/default
-fn zfs_get_property_with_source(dataset: &DatasetName, name: &str) -> Result<(String, String), String> {
+fn zfs_get_property_with_source(
+    dataset: &DatasetName,
+    name: &str,
+) -> Result<(String, String), String> {
     let output = Command::new("pfexec")
         .args([
             "zfs",
@@ -121,9 +124,8 @@ async fn test_rollback_preserves_inherited_property() {
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
 
     // Verify child inherits the property (not local!)
-    let (child_value, child_source) =
-        zfs_get_property_with_source(&child, "oxide:inherited_prop")
-            .expect("Failed to get child property");
+    let (child_value, child_source) = zfs_get_property_with_source(&child, "oxide:inherited_prop")
+        .expect("Failed to get child property");
     assert_eq!(
         child_value, "parent_value",
         "Child should see inherited value"
@@ -165,9 +167,8 @@ async fn test_rollback_preserves_inherited_property() {
 
     // === CRITICAL CHECK ===
     // After rollback, the property should STILL BE INHERITED, not local!
-    let (final_value, final_source) =
-        zfs_get_property_with_source(&child, "oxide:inherited_prop")
-            .expect("Failed to get child property after rollback");
+    let (final_value, final_source) = zfs_get_property_with_source(&child, "oxide:inherited_prop")
+        .expect("Failed to get child property after rollback");
 
     println!("=== AFTER ROLLBACK ===");
     println!(
@@ -317,10 +318,7 @@ async fn test_rollback_handles_all_property_sources_correctly() {
     );
 
     // 3. Unset property should remain unset
-    assert_eq!(
-        final_unset_value, "-",
-        "Unset property should remain unset"
-    );
+    assert_eq!(final_unset_value, "-", "Unset property should remain unset");
 }
 
 /// Verify that zfs.get_prop in channel programs returns the source correctly.
@@ -524,7 +522,10 @@ async fn test_setting_inherited_value_makes_property_local() {
     let (initial_value, initial_source) =
         zfs_get_property_with_source(&child, "oxide:same_value_test")
             .expect("Failed to get child property");
-    assert_eq!(initial_value, "the_value", "Child should see inherited value");
+    assert_eq!(
+        initial_value, "the_value",
+        "Child should see inherited value"
+    );
     assert!(
         initial_source.starts_with("inherited from"),
         "Child property should be inherited initially, got source: {}",
@@ -560,9 +561,8 @@ async fn test_setting_inherited_value_makes_property_local() {
 
     // After successful operation, the property should now be LOCAL (not inherited)
     // even though the value is the same
-    let (final_value, final_source) =
-        zfs_get_property_with_source(&child, "oxide:same_value_test")
-            .expect("Failed to get child property after key change");
+    let (final_value, final_source) = zfs_get_property_with_source(&child, "oxide:same_value_test")
+        .expect("Failed to get child property after key change");
 
     println!("=== AFTER KEY CHANGE ===");
     println!(

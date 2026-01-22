@@ -32,10 +32,7 @@ pub const ERROR_MARKER: &str = "__zfs_op_error__";
 ///
 /// * `Ok(())` if the operation succeeded (success marker present)
 /// * `Err(ChannelProgramError)` with error details if the operation failed
-pub fn parse_channel_program_output(
-    stdout: &str,
-    stderr: &str,
-) -> Result<(), ChannelProgramError> {
+pub fn parse_channel_program_output(stdout: &str, stderr: &str) -> Result<(), ChannelProgramError> {
     // Check for our unique success marker first - this indicates the channel
     // program completed successfully, even if there are warnings in stderr
     if stdout.contains(SUCCESS_MARKER) {

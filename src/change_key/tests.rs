@@ -99,13 +99,18 @@ fn test_key_material_to_lua_string_hex() {
     let lua = key.to_lua_string();
     // Should be 64 hex characters
     assert_eq!(lua.len(), 64);
-    assert_eq!(lua, "abababababababababababababababababababababababababababababababab");
+    assert_eq!(
+        lua,
+        "abababababababababababababababababababababababababababababababab"
+    );
 }
 
 #[test]
 fn test_key_material_to_lua_string_raw() {
-    let key = KeyMaterial::raw([0x00, 0x01, 0x02, 0xFF, 0xFE, 0xFD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let key = KeyMaterial::raw([
+        0x00, 0x01, 0x02, 0xFF, 0xFE, 0xFD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
     let lua = key.to_lua_string();
     // Should be Lua hex escapes
     assert!(lua.starts_with("\\x00\\x01\\x02\\xff\\xfe\\xfd"));
@@ -135,70 +140,76 @@ fn test_key_format_as_str() {
 }
 
 #[test]
-fn test_change_key_options_hex() {
+fn test_change_key_builder_hex() {
+    let dataset = DatasetName::new("tank/test").unwrap();
     let key = KeyMaterial::hex([0xAA; 32]);
-    let options = ChangeKeyOptions::new(key).build().unwrap();
-    assert_eq!(options.key().format(), KeyFormat::Hex);
-    assert!(options.keylocation().is_none());
-    assert!(options.pbkdf2iters().is_none());
-    assert!(!options.load_key_first());
+    let builder = dataset.change_key(key);
+    // Builder stores the dataset and key correctly
+    let debug = format!("{:?}", builder);
+    assert!(debug.contains("tank/test"));
+    assert!(debug.contains("KeyMaterial::Hex"));
 }
 
 #[test]
-fn test_change_key_options_with_keylocation() {
-    let key = KeyMaterial::hex([0xAA; 32]);
-    let options = ChangeKeyOptions::new(key)
-        .keylocation("file:///path/to/key")
-        .build()
-        .unwrap();
-    assert_eq!(options.keylocation(), Some("file:///path/to/key"));
+fn test_change_key_builder_with_property() {
+    let dataset = DatasetName::new("tank/test").unwrap();
+    let builder = dataset
+        .change_key(KeyMaterial::hex([0xAA; 32]))
+        .property("oxide:epoch", "1");
+    let debug = format!("{:?}", builder);
+    assert!(debug.contains("oxide:epoch"));
+    assert!(debug.contains("\"1\""));
 }
 
 #[test]
-fn test_change_key_options_invalid_keylocation() {
-    let key = KeyMaterial::hex([0xAA; 32]);
-    let result = ChangeKeyOptions::new(key)
-        .keylocation("invalid://something")
-        .build();
-    assert!(result.is_err());
+fn test_change_key_builder_with_properties() {
+    let dataset = DatasetName::new("tank/test").unwrap();
+    let builder = dataset
+        .change_key(KeyMaterial::hex([0xAA; 32]))
+        .properties([("oxide:epoch", "1"), ("oxide:key_id", "abc")]);
+    let debug = format!("{:?}", builder);
+    assert!(debug.contains("oxide:epoch"));
+    assert!(debug.contains("oxide:key_id"));
 }
 
 #[test]
-fn test_change_key_options_pbkdf2iters_with_passphrase() {
-    let key = KeyMaterial::passphrase("my-passphrase").unwrap();
-    let options = ChangeKeyOptions::new(key)
-        .pbkdf2iters(500_000)
-        .build()
-        .unwrap();
-    assert_eq!(options.pbkdf2iters(), Some(500_000));
+fn test_change_key_builder_with_keylocation() {
+    let dataset = DatasetName::new("tank/test").unwrap();
+    let builder = dataset
+        .change_key(KeyMaterial::hex([0xAA; 32]))
+        .keylocation("file:///path/to/key");
+    let debug = format!("{:?}", builder);
+    assert!(debug.contains("file:///path/to/key"));
 }
 
 #[test]
-fn test_change_key_options_pbkdf2iters_without_passphrase() {
-    let key = KeyMaterial::hex([0xAA; 32]);
-    let result = ChangeKeyOptions::new(key)
-        .pbkdf2iters(500_000)
-        .build();
-    assert!(result.is_err());
+fn test_change_key_builder_with_pbkdf2iters() {
+    let dataset = DatasetName::new("tank/test").unwrap();
+    let builder = dataset
+        .change_key(KeyMaterial::passphrase("my-passphrase").unwrap())
+        .pbkdf2iters(500_000);
+    let debug = format!("{:?}", builder);
+    assert!(debug.contains("500000"));
 }
 
 #[test]
-fn test_change_key_options_load_key_first() {
-    let key = KeyMaterial::hex([0xAA; 32]);
-    let options = ChangeKeyOptions::new(key)
-        .load_key_first()
-        .build()
-        .unwrap();
-    assert!(options.load_key_first());
+fn test_change_key_builder_with_load_key_first() {
+    let dataset = DatasetName::new("tank/test").unwrap();
+    let builder = dataset
+        .change_key(KeyMaterial::hex([0xAA; 32]))
+        .load_key_first();
+    let debug = format!("{:?}", builder);
+    assert!(debug.contains("load_key_first: true"));
 }
 
 #[test]
 fn test_generate_lua_script_with_properties() {
     let dataset = DatasetName::new("tank/test").unwrap();
-    let key = KeyMaterial::hex([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+    let key = KeyMaterial::hex([
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,
+        0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+        0xcd, 0xef,
+    ]);
     let properties = vec![
         ValidatedProperty {
             name: "oxide:epoch".to_string(),
@@ -379,10 +390,11 @@ fn test_generate_lua_script_passphrase_key_format() {
 #[test]
 fn test_snapshot_lua_single_property() {
     let dataset = DatasetName::new("tank/encrypted").unwrap();
-    let key = KeyMaterial::hex([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+    let key = KeyMaterial::hex([
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,
+        0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+        0xcd, 0xef,
+    ]);
     let properties = vec![ValidatedProperty {
         name: "oxide:epoch".to_string(),
         value: "1".to_string(),
@@ -394,10 +406,11 @@ fn test_snapshot_lua_single_property() {
 #[test]
 fn test_snapshot_lua_multiple_properties() {
     let dataset = DatasetName::new("rpool/encrypted/data").unwrap();
-    let key = KeyMaterial::hex([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+    let key = KeyMaterial::hex([
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,
+        0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+        0xcd, 0xef,
+    ]);
     let properties = vec![
         ValidatedProperty {
             name: "oxide:epoch".to_string(),

@@ -27,16 +27,100 @@ fn test_invalid_dataset_name_invalid_char() {
 }
 
 #[test]
-fn test_invalid_dataset_name_invalid_format() {
-    let err = InvalidDatasetName::invalid_format("/tank", "cannot start or end with '/'");
+fn test_invalid_dataset_name_starts_or_ends_with_slash() {
+    let err = InvalidDatasetName::starts_or_ends_with_slash("/tank");
     assert_eq!(
         err.to_string(),
-        "dataset name '/tank' has invalid format: cannot start or end with '/'"
+        "dataset name '/tank' cannot start or end with '/'"
     );
     assert!(matches!(
         err,
-        InvalidDatasetName::InvalidFormat { ref name, ref reason }
-        if name == "/tank" && reason == "cannot start or end with '/'"
+        InvalidDatasetName::StartsOrEndsWithSlash { ref name }
+        if name == "/tank"
+    ));
+}
+
+#[test]
+fn test_invalid_dataset_name_consecutive_slashes() {
+    let err = InvalidDatasetName::consecutive_slashes("tank//data");
+    assert_eq!(
+        err.to_string(),
+        "dataset name 'tank//data' cannot contain consecutive slashes"
+    );
+    assert!(matches!(
+        err,
+        InvalidDatasetName::ConsecutiveSlashes { ref name }
+        if name == "tank//data"
+    ));
+}
+
+#[test]
+fn test_invalid_dataset_name_multiple_snapshots() {
+    let err = InvalidDatasetName::multiple_snapshots("tank@snap1@snap2");
+    assert_eq!(
+        err.to_string(),
+        "dataset name 'tank@snap1@snap2' cannot contain more than one '@' (snapshot delimiter)"
+    );
+    assert!(matches!(
+        err,
+        InvalidDatasetName::MultipleSnapshots { ref name }
+        if name == "tank@snap1@snap2"
+    ));
+}
+
+#[test]
+fn test_invalid_dataset_name_starts_or_ends_with_snapshot() {
+    let err = InvalidDatasetName::starts_or_ends_with_snapshot("@tank");
+    assert_eq!(
+        err.to_string(),
+        "dataset name '@tank' cannot start or end with '@'"
+    );
+    assert!(matches!(
+        err,
+        InvalidDatasetName::StartsOrEndsWithSnapshot { ref name }
+        if name == "@tank"
+    ));
+}
+
+#[test]
+fn test_invalid_dataset_name_multiple_colons() {
+    let err = InvalidDatasetName::multiple_colons("tank:a:b");
+    assert_eq!(
+        err.to_string(),
+        "dataset name 'tank:a:b' cannot contain more than one ':'"
+    );
+    assert!(matches!(
+        err,
+        InvalidDatasetName::MultipleColons { ref name }
+        if name == "tank:a:b"
+    ));
+}
+
+#[test]
+fn test_invalid_dataset_name_starts_or_ends_with_colon() {
+    let err = InvalidDatasetName::starts_or_ends_with_colon(":tank");
+    assert_eq!(
+        err.to_string(),
+        "dataset name ':tank' cannot start or end with ':'"
+    );
+    assert!(matches!(
+        err,
+        InvalidDatasetName::StartsOrEndsWithColon { ref name }
+        if name == ":tank"
+    ));
+}
+
+#[test]
+fn test_invalid_dataset_name_snapshot_and_bookmark() {
+    let err = InvalidDatasetName::snapshot_and_bookmark("tank@snap:bm");
+    assert_eq!(
+        err.to_string(),
+        "dataset name 'tank@snap:bm' cannot contain both '@' (snapshot) and ':' (bookmark)"
+    );
+    assert!(matches!(
+        err,
+        InvalidDatasetName::SnapshotAndBookmark { ref name }
+        if name == "tank@snap:bm"
     ));
 }
 
@@ -66,17 +150,30 @@ fn test_invalid_property_name_invalid_char() {
 }
 
 #[test]
-fn test_invalid_property_name_invalid_format() {
-    let err =
-        InvalidPropertyName::invalid_format("nocolon", "must be in 'namespace:property' format");
+fn test_invalid_property_name_missing_or_multiple_colons() {
+    let err = InvalidPropertyName::missing_or_multiple_colons("nocolon");
     assert_eq!(
         err.to_string(),
-        "property name 'nocolon' has invalid format: must be in 'namespace:property' format"
+        "property name 'nocolon' must be in 'namespace:property' format with exactly one colon"
     );
     assert!(matches!(
         err,
-        InvalidPropertyName::InvalidFormat { ref name, ref reason }
-        if name == "nocolon" && reason == "must be in 'namespace:property' format"
+        InvalidPropertyName::MissingOrMultipleColons { ref name }
+        if name == "nocolon"
+    ));
+}
+
+#[test]
+fn test_invalid_property_name_empty_namespace_or_property() {
+    let err = InvalidPropertyName::empty_namespace_or_property(":property");
+    assert_eq!(
+        err.to_string(),
+        "property name ':property' has empty namespace or property component"
+    );
+    assert!(matches!(
+        err,
+        InvalidPropertyName::EmptyNamespaceOrProperty { ref name }
+        if name == ":property"
     ));
 }
 
@@ -180,12 +277,63 @@ fn test_command_failure_info_display() {
 
 #[test]
 fn test_change_key_error_channel_program() {
-    let err = ChangeKeyError::channel_program("tank/test", "Dataset does not exist");
+    let err = ChangeKeyError::channel_program(
+        "tank/test",
+        ChannelProgramError::OperationFailed {
+            message: "Dataset does not exist".to_string(),
+        },
+    );
     let display = err.to_string();
     assert_eq!(
         display,
-        "Failed to change key for dataset 'tank/test': Channel program failed: Dataset does not exist"
+        "Failed to change key for dataset 'tank/test': channel program failed: Dataset does not exist"
     );
+}
+
+#[test]
+fn test_channel_program_error_no_output() {
+    let err = ChannelProgramError::NoOutput;
+    assert_eq!(
+        err.to_string(),
+        "channel program returned no output (expected success marker)"
+    );
+}
+
+#[test]
+fn test_channel_program_error_unexpected_output() {
+    let err = ChannelProgramError::UnexpectedOutput {
+        first_line: "some random output".to_string(),
+    };
+    assert_eq!(
+        err.to_string(),
+        "channel program returned unexpected output (no success marker): some random output"
+    );
+}
+
+#[test]
+fn test_channel_program_error_zfs_error() {
+    let err = ChannelProgramError::ZfsError {
+        stderr: "cannot open 'tank': no such pool".to_string(),
+    };
+    assert_eq!(err.to_string(), "cannot open 'tank': no such pool");
+}
+
+#[test]
+fn test_validation_error_property_name() {
+    let err = ValidationError::PropertyName {
+        name: "badname".to_string(),
+        source: InvalidPropertyName::missing_or_multiple_colons("badname"),
+    };
+    assert!(err.to_string().contains("invalid property name 'badname'"));
+}
+
+#[test]
+fn test_validation_error_property_value() {
+    let err = ValidationError::PropertyValue {
+        value: "bad\nvalue".to_string(),
+        source: InvalidPropertyValue::invalid_char("bad\nvalue", '\n'),
+    };
+    assert!(err.to_string().contains("invalid property value"));
 }
 
 // =========================================================================

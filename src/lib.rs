@@ -18,7 +18,7 @@
 //! # Example
 //!
 //! ```no_run
-//! use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
+//! use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let dataset = DatasetName::new("tank/secure-data")?;
@@ -27,7 +27,7 @@
 //! )?;
 //!
 //! // Rotate the key atomically with property updates
-//! change_key_with_properties(&dataset, &new_key, [
+//! with_properties(&dataset, &new_key, [
 //!     ("oxide:epoch", "2"),
 //!     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
 //! ]).await?;
@@ -53,12 +53,12 @@ pub mod error;
 mod execute;
 mod validate;
 
-pub use change_key::{change_key_with_properties, EncryptionKey};
+pub use change_key::{with_properties, EncryptionKey};
 pub use error::{
     ChangeKeyError, CommandFailureInfo, ExecutionError, InvalidDatasetName, InvalidPropertyName,
     InvalidPropertyValue, MAX_DATASET_NAME_LEN, MAX_PROPERTY_NAME_LEN, MAX_PROPERTY_VALUE_LEN,
 };
-pub use validate::{DatasetName, PropertyName, PropertyValue, UserProperty};
+pub use validate::{DatasetName, PropertyName, PropertyValue};
 
 /// Test helpers for integration tests. Not for public use.
 #[doc(hidden)]

@@ -1,4 +1,4 @@
-# zfs-atomic-rekey
+# zfs-atomic-change-key
 
 Atomically change ZFS encryption keys with user properties via channel programs.
 
@@ -17,10 +17,7 @@ This crate provides a secure, atomic way to rotate ZFS dataset encryption keys w
 ## Usage
 
 ```rust
-use zfs_atomic_rekey::{
-    change_key_with_properties,
-    DatasetName, EncryptionKey, PropertyName, PropertyValue, UserProperty,
-};
+use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
 
 async fn rotate_key() -> Result<(), Box<dyn std::error::Error>> {
     let dataset = DatasetName::new("tank/secure-data")?;
@@ -29,18 +26,10 @@ async fn rotate_key() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     // Rotate the key atomically with property updates
-    let properties = vec![
-        UserProperty::new(
-            PropertyName::new("oxide:epoch")?,
-            PropertyValue::new("2")?,
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:rotated_at")?,
-            PropertyValue::new("2024-01-15T12:00:00Z")?,
-        ),
-    ];
-
-    change_key_with_properties(&dataset, &new_key, &properties).await?;
+    with_properties(&dataset, &new_key, [
+        ("oxide:epoch", "2"),
+        ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
+    ]).await?;
     Ok(())
 }
 ```
@@ -49,7 +38,7 @@ async fn rotate_key() -> Result<(), Box<dyn std::error::Error>> {
 
 ```rust
 // Pass an empty slice if you only want to change the key
-change_key_with_properties(&dataset, &new_key, &[]).await?;
+with_properties(&dataset, &new_key, &[]).await?;
 ```
 
 ## How It Works

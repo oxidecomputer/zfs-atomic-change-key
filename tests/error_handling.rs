@@ -14,17 +14,19 @@ mod common;
 use std::process::Command;
 
 use common::{zfs_create_encrypted, zfs_load_key, zfs_unload_key, TestPool};
-use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
 
 #[tokio::test]
 #[ignore]
 async fn test_change_key_nonexistent_dataset_fails() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/nonexistent_xyz", pool.name())).unwrap();
     let key = EncryptionKey::from_bytes([0; 32]);
 
     let no_props: [(&str, &str); 0] = [];
-    let result = change_key_with_properties(&dataset, &key, no_props).await;
+    let result = with_properties(&dataset, &key, no_props).await;
 
     let err = result.expect_err("Should fail on nonexistent dataset");
     let err_msg = err.to_string();
@@ -39,7 +41,9 @@ async fn test_change_key_nonexistent_dataset_fails() {
 #[tokio::test]
 #[ignore]
 async fn test_change_key_on_unencrypted_dataset_fails() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
 
     // Create an unencrypted dataset manually
     let dataset_name = format!("{}/unencrypted", pool.name());
@@ -57,8 +61,7 @@ async fn test_change_key_on_unencrypted_dataset_fails() {
     let dataset = DatasetName::new(&dataset_name).unwrap();
     let key = EncryptionKey::from_bytes([0; 32]);
 
-    let result =
-        change_key_with_properties(&dataset, &key, [("oxide:epoch", "1")]).await;
+    let result = with_properties(&dataset, &key, [("oxide:epoch", "1")]).await;
 
     let err = result.expect_err("Should fail on unencrypted dataset");
     let err_msg = err.to_string();
@@ -76,7 +79,9 @@ async fn test_change_key_on_unencrypted_dataset_fails() {
 #[tokio::test]
 #[ignore]
 async fn test_direct_path_on_unencrypted_dataset_fails() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
 
     // Create an unencrypted dataset
     let dataset_name = format!("{}/unenc_direct", pool.name());
@@ -94,7 +99,7 @@ async fn test_direct_path_on_unencrypted_dataset_fails() {
 
     // Use the direct path (no properties) - should fail
     let no_props: [(&str, &str); 0] = [];
-    let result = change_key_with_properties(&dataset, &key, no_props).await;
+    let result = with_properties(&dataset, &key, no_props).await;
 
     let err = result.expect_err("Direct path should fail on unencrypted dataset");
     let err_msg = err.to_string();
@@ -112,7 +117,9 @@ async fn test_direct_path_on_unencrypted_dataset_fails() {
 #[tokio::test]
 #[ignore]
 async fn test_change_key_with_key_unloaded_fails() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/key_unloaded", pool.name())).unwrap();
 
     let key1 = EncryptionKey::from_bytes([0x11; 32]);
@@ -126,7 +133,7 @@ async fn test_change_key_with_key_unloaded_fails() {
 
     // Try to change the key while it's unloaded - should fail
     let no_props: [(&str, &str); 0] = [];
-    let result = change_key_with_properties(&dataset, &key2, no_props).await;
+    let result = with_properties(&dataset, &key2, no_props).await;
 
     assert!(
         result.is_err(),

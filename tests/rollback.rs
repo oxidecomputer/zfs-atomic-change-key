@@ -16,7 +16,7 @@ use std::process::Command;
 use common::{
     execute_channel_program, zfs_create_encrypted, zfs_get_property, zfs_set_property, TestPool,
 };
-use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
 
 /// Test that when key change fails (on an unencrypted dataset), properties are rolled back.
 ///
@@ -26,7 +26,9 @@ use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
 #[tokio::test]
 #[ignore]
 async fn test_key_change_failure_rolls_back_single_property() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
 
     // Create an UNENCRYPTED dataset - key change will fail on this
     let dataset_name = format!("{}/rollback_test", pool.name());
@@ -46,8 +48,7 @@ async fn test_key_change_failure_rolls_back_single_property() {
         .expect("Failed to set initial property");
 
     // Verify initial value
-    let initial_value =
-        zfs_get_property(&dataset, "oxide:epoch").expect("Failed to get property");
+    let initial_value = zfs_get_property(&dataset, "oxide:epoch").expect("Failed to get property");
     assert_eq!(
         initial_value, "original_epoch_abc123",
         "Initial value should be set correctly"
@@ -55,8 +56,7 @@ async fn test_key_change_failure_rolls_back_single_property() {
 
     // Try to change key with a new epoch - this should fail because dataset is unencrypted
     let key = EncryptionKey::from_bytes([0xAA; 32]);
-    let result =
-        change_key_with_properties(&dataset, &key, [("oxide:epoch", "new_epoch_xyz789")]).await;
+    let result = with_properties(&dataset, &key, [("oxide:epoch", "new_epoch_xyz789")]).await;
 
     // The operation should fail
     assert!(
@@ -76,7 +76,9 @@ async fn test_key_change_failure_rolls_back_single_property() {
 #[tokio::test]
 #[ignore]
 async fn test_key_change_failure_rolls_back_multiple_properties() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
 
     // Create an UNENCRYPTED dataset - key change will fail on this
     let dataset_name = format!("{}/multi_rollback", pool.name());
@@ -109,10 +111,14 @@ async fn test_key_change_failure_rolls_back_multiple_properties() {
 
     // Try to change key with new properties
     let key = EncryptionKey::from_bytes([0xBB; 32]);
-    let result = change_key_with_properties(&dataset, &key, [
-        ("oxide:epoch", "new_epoch_multi_999"),
-        ("oxide:version", "new_version_multi_888"),
-    ])
+    let result = with_properties(
+        &dataset,
+        &key,
+        [
+            ("oxide:epoch", "new_epoch_multi_999"),
+            ("oxide:version", "new_version_multi_888"),
+        ],
+    )
     .await;
 
     // The operation should fail
@@ -142,7 +148,9 @@ async fn test_key_change_failure_rolls_back_multiple_properties() {
 #[tokio::test]
 #[ignore]
 async fn test_rollback_unsets_newly_created_properties() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
 
     // Create an UNENCRYPTED dataset - key change will fail on this
     let dataset_name = format!("{}/new_prop_rollback", pool.name());
@@ -167,9 +175,12 @@ async fn test_rollback_unsets_newly_created_properties() {
 
     // Try to change key while setting a new property
     let key = EncryptionKey::from_bytes([0xCC; 32]);
-    let result =
-        change_key_with_properties(&dataset, &key, [("oxide:new_prop", "should_be_rolled_back")])
-            .await;
+    let result = with_properties(
+        &dataset,
+        &key,
+        [("oxide:new_prop", "should_be_rolled_back")],
+    )
+    .await;
 
     // The operation should fail (unencrypted dataset)
     assert!(
@@ -178,8 +189,7 @@ async fn test_rollback_unsets_newly_created_properties() {
     );
 
     // The property should be unset again (rolled back to "-")
-    let final_value =
-        zfs_get_property(&dataset, "oxide:new_prop").expect("Failed to get property");
+    let final_value = zfs_get_property(&dataset, "oxide:new_prop").expect("Failed to get property");
     assert_eq!(
         final_value, "-",
         "Newly created property must be removed (rolled back to unset state) after failure"
@@ -194,7 +204,9 @@ async fn test_rollback_unsets_newly_created_properties() {
 #[tokio::test]
 #[ignore]
 async fn test_rollback_mixed_existing_and_new_properties() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
 
     // Create an UNENCRYPTED dataset - key change will fail
     let dataset_name = format!("{}/mixed_rollback", pool.name());
@@ -233,12 +245,16 @@ async fn test_rollback_mixed_existing_and_new_properties() {
 
     // Try to change key with all four properties - this will fail and trigger rollback
     let key = EncryptionKey::from_bytes([0xDD; 32]);
-    let result = change_key_with_properties(&dataset, &key, [
-        ("oxide:existing1", "changed_value_1"), // Was set -> restore
-        ("oxide:new1", "brand_new_value_1"),    // Was unset -> inherit
-        ("oxide:existing2", "changed_value_2"), // Was set -> restore
-        ("oxide:new2", "brand_new_value_2"),    // Was unset -> inherit
-    ])
+    let result = with_properties(
+        &dataset,
+        &key,
+        [
+            ("oxide:existing1", "changed_value_1"), // Was set -> restore
+            ("oxide:new1", "brand_new_value_1"),    // Was unset -> inherit
+            ("oxide:existing2", "changed_value_2"), // Was set -> restore
+            ("oxide:new2", "brand_new_value_2"),    // Was unset -> inherit
+        ],
+    )
     .await;
 
     // Operation should fail
@@ -283,7 +299,9 @@ async fn test_rollback_mixed_existing_and_new_properties() {
 #[tokio::test]
 #[ignore]
 async fn test_partial_property_set_failure_rollback() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset_name = format!("{}/partial_fail", pool.name());
     let dataset = DatasetName::new(&dataset_name).unwrap();
 
@@ -301,7 +319,7 @@ async fn test_partial_property_set_failure_rollback() {
     // an invalid property injected. We use the native property "quota" with
     // an invalid value "notanumber" - ZFS rejects this with EINVAL.
     // This causes the second set_prop to fail, triggering rollback of the first.
-    let script = zfs_atomic_rekey::test_helpers::generate_lua_script_unchecked(
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
         &dataset_name,
         &key2_hex,
         &[

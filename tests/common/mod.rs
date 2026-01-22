@@ -11,7 +11,7 @@ use std::error::Error;
 use std::process::Command;
 
 use tempfile::TempDir;
-use zfs_atomic_rekey::{DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{DatasetName, EncryptionKey};
 
 /// Integration test harness that creates a temporary ZFS pool.
 ///
@@ -159,7 +159,12 @@ pub fn zfs_get_property(dataset: &DatasetName, name: &str) -> Result<String, Str
 /// Helper to set a user property on a dataset.
 pub fn zfs_set_property(dataset: &DatasetName, name: &str, value: &str) -> Result<(), String> {
     let output = Command::new("pfexec")
-        .args(["zfs", "set", &format!("{}={}", name, value), dataset.as_str()])
+        .args([
+            "zfs",
+            "set",
+            &format!("{}={}", name, value),
+            dataset.as_str(),
+        ])
         .output()
         .map_err(|e| format!("Failed to run 'zfs set': {}", e))?;
 
@@ -290,7 +295,15 @@ pub fn dataset_has_property(
     expected_value: &str,
 ) -> Result<bool, String> {
     let output = Command::new("pfexec")
-        .args(["zfs", "get", "-H", "-o", "value", property, dataset.as_str()])
+        .args([
+            "zfs",
+            "get",
+            "-H",
+            "-o",
+            "value",
+            property,
+            dataset.as_str(),
+        ])
         .output()
         .map_err(|e| format!("Failed to run 'zfs get': {}", e))?;
 
@@ -349,7 +362,10 @@ pub fn execute_channel_program(pool: &str, lua_script: &str) -> Result<String, S
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
 
     if !output.status.success() {
-        return Err(format!("zfs program failed: {}\nstderr: {}", stdout, stderr));
+        return Err(format!(
+            "zfs program failed: {}\nstderr: {}",
+            stdout, stderr
+        ));
     }
 
     Ok(stdout)

@@ -4,7 +4,7 @@
 
 //! Property-based integration tests with real ZFS operations.
 //!
-//! These tests use proptest to fuzz `change_key_with_properties` against
+//! These tests use proptest to fuzz `with_properties` against
 //! actual ZFS datasets. Each test iteration creates a fresh pool and
 //! dataset, performs operations with randomly generated inputs, and
 //! cleans up via TestPool's Drop implementation.
@@ -20,7 +20,7 @@ use common::{zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_unload_ke
 use proptest::prelude::*;
 use std::process::Command;
 use tokio::runtime::Runtime;
-use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
 
 /// Create a tokio runtime for running async code in proptest.
 fn runtime() -> Runtime {
@@ -83,7 +83,7 @@ proptest! {
 
             // Change to new key (no properties)
             let no_props: [(&'static str, &str); 0] = [];
-            change_key_with_properties(&dataset, &new_key, no_props)
+            with_properties(&dataset, &new_key, no_props)
                 .await
                 .expect("Key rotation should succeed");
 
@@ -127,7 +127,7 @@ proptest! {
                 .expect("Failed to create encrypted dataset");
 
             // Change key with random property values
-            change_key_with_properties(&dataset, &new_key, [
+            with_properties(&dataset, &new_key, [
                 ("test:prop1", value1.as_str()),
                 ("test:prop2", value2.as_str()),
             ])
@@ -201,7 +201,7 @@ proptest! {
                 .collect();
 
             // Change key with generated properties
-            change_key_with_properties(&dataset, &new_key, properties.clone())
+            with_properties(&dataset, &new_key, properties.clone())
                 .await
                 .expect("Key rotation should succeed");
 
@@ -252,17 +252,17 @@ proptest! {
                 .expect("Failed to create encrypted dataset");
 
             // First rotation
-            change_key_with_properties(&dataset, &key1, [("test:epoch", "1")])
+            with_properties(&dataset, &key1, [("test:epoch", "1")])
                 .await
                 .expect("First rotation should succeed");
 
             // Second rotation
-            change_key_with_properties(&dataset, &key2, [("test:epoch", "2")])
+            with_properties(&dataset, &key2, [("test:epoch", "2")])
                 .await
                 .expect("Second rotation should succeed");
 
             // Third rotation
-            change_key_with_properties(&dataset, &key3, [("test:epoch", "3")])
+            with_properties(&dataset, &key3, [("test:epoch", "3")])
                 .await
                 .expect("Third rotation should succeed");
 
@@ -342,7 +342,7 @@ proptest! {
 
             // Attempt key change (will fail on unencrypted dataset)
             let key = EncryptionKey::from_bytes([0xEE; 32]);
-            let result = change_key_with_properties(&dataset, &key, [
+            let result = with_properties(&dataset, &key, [
                 ("test:prop1", new_value1.as_str()),
                 ("test:prop2", new_value2.as_str()),
             ])
@@ -398,7 +398,7 @@ proptest! {
             let key = EncryptionKey::from_bytes([0xFF; 32]);
 
             // We need to use a static property name, so we'll use a fixed one
-            let result = change_key_with_properties(&dataset, &key, [
+            let result = with_properties(&dataset, &key, [
                 ("test:brandnew", new_value.as_str()),
             ])
             .await;
@@ -457,7 +457,7 @@ proptest! {
             // Perform all rotations
             for (i, key) in keys.iter().enumerate() {
                 let epoch = format!("{}", i + 1);
-                change_key_with_properties(&dataset, key, [("test:epoch", epoch.as_str())])
+                with_properties(&dataset, key, [("test:epoch", epoch.as_str())])
                     .await
                     .expect(&format!("Rotation {} should succeed", i + 1));
 
@@ -531,7 +531,7 @@ proptest! {
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create encrypted dataset");
 
-            change_key_with_properties(&dataset, &new_key, [
+            with_properties(&dataset, &new_key, [
                 ("test:special", value.as_str()),
             ])
             .await
@@ -572,7 +572,7 @@ proptest! {
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create encrypted dataset");
 
-            change_key_with_properties(&dataset, &new_key, [
+            with_properties(&dataset, &new_key, [
                 ("test:longval", value.as_str()),
             ])
             .await
@@ -619,7 +619,7 @@ proptest! {
             set_property_cmd(dataset.as_str(), "test:idempotent", &value);
 
             // Change key while setting property to the SAME value
-            change_key_with_properties(&dataset, &new_key, [
+            with_properties(&dataset, &new_key, [
                 ("test:idempotent", value.as_str()),
             ])
             .await
@@ -671,7 +671,7 @@ proptest! {
             let unicode_idx = key_bytes[0] as usize % unicode_parts.len();
             let unicode_value = format!("{}{}{}", prefix, unicode_parts[unicode_idx], suffix);
 
-            change_key_with_properties(&dataset, &new_key, [
+            with_properties(&dataset, &new_key, [
                 ("test:unicode", unicode_value.as_str()),
             ])
             .await
@@ -725,7 +725,7 @@ proptest! {
             let before = get_all_properties(dataset.as_str());
 
             // Rotate key, changing ONLY test:changed
-            change_key_with_properties(&dataset, &new_key, [
+            with_properties(&dataset, &new_key, [
                 ("test:changed", new_value.as_str()),
             ])
             .await

@@ -25,7 +25,7 @@
 //! validated to prevent Lua injection attacks.
 
 use crate::channel_program::{parse_channel_program_output, ERROR_MARKER, SUCCESS_MARKER};
-use crate::error::ChangeKeyError;
+use crate::error::{ChangeKeyError, ValidationError};
 use crate::execute::{execute_with_stdin, zfs_change_key_command, zfs_program_command};
 use crate::validate::DatasetName;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -225,7 +225,7 @@ fn generate_change_key_lua(
 /// # Example
 ///
 /// ```no_run
-/// use zfs_atomic_rekey::{change_key_with_properties, EncryptionKey, DatasetName};
+/// use zfs_atomic_change_key::{with_properties, EncryptionKey, DatasetName};
 ///
 /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 /// let key = EncryptionKey::from_hex(
@@ -233,14 +233,14 @@ fn generate_change_key_lua(
 /// )?;
 /// let dataset = DatasetName::new("tank/encrypted")?;
 ///
-/// change_key_with_properties(&dataset, &key, [
+/// with_properties(&dataset, &key, [
 ///     ("oxide:epoch", "2"),
 ///     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
 /// ]).await?;
 /// # Ok(())
 /// # }
 /// ```
-pub async fn change_key_with_properties<I, K, V>(
+pub async fn with_properties<I, K, V>(
     dataset: &DatasetName,
     new_key: &EncryptionKey,
     properties: I,
@@ -256,15 +256,23 @@ where
     let properties: Vec<ValidatedProperty> = properties
         .into_iter()
         .map(|(name, value)| {
-            PropertyName::validate(name.as_ref())
-                .map_err(|e| ChangeKeyError::validation(format!("invalid property name: {e}")))?;
-            let name = name.as_ref();
-            let value = value.as_ref();
-            PropertyValue::new(value)
-                .map_err(|e| ChangeKeyError::validation(format!("invalid property value: {e}")))?;
+            let name_str = name.as_ref();
+            PropertyName::validate(name_str).map_err(|e| {
+                ChangeKeyError::validation(ValidationError::PropertyName {
+                    name: name_str.to_string(),
+                    source: e,
+                })
+            })?;
+            let value_str = value.as_ref();
+            PropertyValue::new(value_str).map_err(|e| {
+                ChangeKeyError::validation(ValidationError::PropertyValue {
+                    value: value_str.to_string(),
+                    source: e,
+                })
+            })?;
             Ok(ValidatedProperty {
-                name: name.to_string(),
-                value: value.to_string(),
+                name: name_str.to_string(),
+                value: value_str.to_string(),
             })
         })
         .collect::<Result<Vec<_>, ChangeKeyError>>()?;

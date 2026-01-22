@@ -11,7 +11,7 @@
 mod common;
 
 use common::{zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_unload_key, TestPool};
-use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
 
 /// Test that property values with special characters are preserved exactly.
 ///
@@ -20,7 +20,9 @@ use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
 #[tokio::test]
 #[ignore]
 async fn test_property_values_with_special_characters() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/special_chars", pool.name())).unwrap();
 
     let key1 = EncryptionKey::from_bytes([0xAA; 32]);
@@ -37,7 +39,7 @@ async fn test_property_values_with_special_characters() {
         ("oxide:mixed", "a=b c:d/e"),
     ];
 
-    change_key_with_properties(&dataset, &key2, test_values)
+    with_properties(&dataset, &key2, test_values)
         .await
         .expect("Key change with special character values should succeed");
 

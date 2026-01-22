@@ -12,7 +12,7 @@ use common::{
     dataset_has_property, zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_mount,
     zfs_set_property, zfs_unload_key, TestPool,
 };
-use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
 
 /// Test key-only change (no properties) using the direct `zfs change-key` path.
 ///
@@ -21,7 +21,9 @@ use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
 #[tokio::test]
 #[ignore]
 async fn test_change_key_only_no_properties() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/key_only", pool.name())).unwrap();
     let key1 = EncryptionKey::from_bytes([0x11; 32]);
     let key2 = EncryptionKey::from_bytes([0x22; 32]);
@@ -31,7 +33,7 @@ async fn test_change_key_only_no_properties() {
 
     // Change key WITHOUT any properties (uses direct zfs change-key path)
     let no_props: [(&str, &str); 0] = [];
-    change_key_with_properties(&dataset, &key2, no_props)
+    with_properties(&dataset, &key2, no_props)
         .await
         .expect("Failed to change key");
 
@@ -57,8 +59,10 @@ async fn test_change_key_only_no_properties() {
 /// This verifies the atomic key change and property update functionality.
 #[tokio::test]
 #[ignore]
-async fn test_change_key_with_properties() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+async fn test_with_properties() {
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/change_key", pool.name())).unwrap();
     let key1 = EncryptionKey::from_bytes([0xAA; 32]);
     let key2 = EncryptionKey::from_bytes([0xBB; 32]);
@@ -67,10 +71,14 @@ async fn test_change_key_with_properties() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Change key with new properties
-    change_key_with_properties(&dataset, &key2, [
-        ("myapp:key_version", "2"),
-        ("myapp:rotated_at", "2024-02-01"),
-    ])
+    with_properties(
+        &dataset,
+        &key2,
+        [
+            ("myapp:key_version", "2"),
+            ("myapp:rotated_at", "2024-02-01"),
+        ],
+    )
     .await
     .expect("Failed to change key");
 
@@ -112,7 +120,9 @@ async fn test_change_key_with_properties() {
 #[tokio::test]
 #[ignore]
 async fn test_consecutive_key_rotations() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/consecutive", pool.name())).unwrap();
 
     let key1 = EncryptionKey::from_bytes([0x11; 32]);
@@ -123,10 +133,14 @@ async fn test_consecutive_key_rotations() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // === First rotation ===
-    change_key_with_properties(&dataset, &key2, [
-        ("oxide:epoch", "1"),
-        ("oxide:rotated_by", "test_rotation_1"),
-    ])
+    with_properties(
+        &dataset,
+        &key2,
+        [
+            ("oxide:epoch", "1"),
+            ("oxide:rotated_by", "test_rotation_1"),
+        ],
+    )
     .await
     .expect("First rotation should succeed");
 
@@ -146,11 +160,15 @@ async fn test_consecutive_key_rotations() {
     zfs_mount(&dataset).expect("Failed to mount");
 
     // === Second rotation ===
-    change_key_with_properties(&dataset, &key3, [
-        ("oxide:epoch", "2"),                    // Update existing
-        ("oxide:rotated_by", "test_rotation_2"), // Update existing
-        ("oxide:new_in_rotation_2", "hello"),    // Add new property
-    ])
+    with_properties(
+        &dataset,
+        &key3,
+        [
+            ("oxide:epoch", "2"),                    // Update existing
+            ("oxide:rotated_by", "test_rotation_2"), // Update existing
+            ("oxide:new_in_rotation_2", "hello"),    // Add new property
+        ],
+    )
     .await
     .expect("Second rotation should succeed");
 
@@ -184,7 +202,9 @@ async fn test_consecutive_key_rotations() {
 #[tokio::test]
 #[ignore]
 async fn test_change_key_with_same_property_value() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/same_value", pool.name())).unwrap();
 
     let key1 = EncryptionKey::from_bytes([0xAA; 32]);
@@ -196,7 +216,7 @@ async fn test_change_key_with_same_property_value() {
     zfs_set_property(&dataset, "oxide:epoch", "42").expect("Failed to set property");
 
     // Change key but set the property to the SAME value
-    change_key_with_properties(&dataset, &key2, [("oxide:epoch", "42")])
+    with_properties(&dataset, &key2, [("oxide:epoch", "42")])
         .await
         .expect("Should succeed even when property value unchanged");
 
@@ -238,7 +258,9 @@ fn get_all_properties(dataset: &str) -> std::collections::HashMap<String, String
 #[tokio::test]
 #[ignore]
 async fn test_key_rotation_only_changes_specified_properties() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/side_effects", pool.name())).unwrap();
 
     let key1 = EncryptionKey::from_bytes([0x11; 32]);
@@ -258,10 +280,14 @@ async fn test_key_rotation_only_changes_specified_properties() {
     let before = get_all_properties(dataset.as_str());
 
     // Rotate key and change ONLY myapp:will_change and add myapp:new_prop
-    change_key_with_properties(&dataset, &key2, [
-        ("myapp:will_change", "new_value"),
-        ("myapp:new_prop", "brand_new"),
-    ])
+    with_properties(
+        &dataset,
+        &key2,
+        [
+            ("myapp:will_change", "new_value"),
+            ("myapp:new_prop", "brand_new"),
+        ],
+    )
     .await
     .expect("Key rotation should succeed");
 
@@ -269,20 +295,23 @@ async fn test_key_rotation_only_changes_specified_properties() {
     let after = get_all_properties(dataset.as_str());
 
     // These are the ONLY properties that should have changed
-    let expected_changes: std::collections::HashSet<&str> =
-        ["myapp:will_change", "myapp:new_prop"].into_iter().collect();
+    let expected_changes: std::collections::HashSet<&str> = ["myapp:will_change", "myapp:new_prop"]
+        .into_iter()
+        .collect();
 
     // Check every property that existed before
     for (prop, before_value) in &before {
         let after_value = after.get(prop).expect(&format!(
-            "Property '{}' disappeared after key rotation!", prop
+            "Property '{}' disappeared after key rotation!",
+            prop
         ));
 
         if expected_changes.contains(prop.as_str()) {
             // This property SHOULD have changed
             assert_ne!(
                 before_value, after_value,
-                "Property '{}' should have changed but didn't", prop
+                "Property '{}' should have changed but didn't",
+                prop
             );
         } else {
             // This property should NOT have changed
@@ -332,7 +361,9 @@ async fn test_key_rotation_preserves_keylocation() {
     use std::io::Write;
     use tempfile::NamedTempFile;
 
-    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
 
     // Create a temporary key file
     let mut keyfile = NamedTempFile::new().expect("Failed to create temp keyfile");
@@ -356,13 +387,16 @@ async fn test_key_rotation_preserves_keylocation() {
         ])
         .output()
         .expect("Failed to run zfs create");
-    assert!(output.status.success(), "Failed to create dataset with file keylocation");
+    assert!(
+        output.status.success(),
+        "Failed to create dataset with file keylocation"
+    );
 
     let dataset = DatasetName::new(&dataset_name).unwrap();
 
     // Verify initial keylocation
-    let initial_keyloc = zfs_get_property(&dataset, "keylocation")
-        .expect("Failed to get keylocation");
+    let initial_keyloc =
+        zfs_get_property(&dataset, "keylocation").expect("Failed to get keylocation");
     assert!(
         initial_keyloc.starts_with("file://"),
         "Initial keylocation should be file://, got: {}",
@@ -372,7 +406,7 @@ async fn test_key_rotation_preserves_keylocation() {
     // Rotate the key
     let key2 = EncryptionKey::from_bytes([0xBB; 32]);
     let no_props: [(&str, &str); 0] = [];
-    change_key_with_properties(&dataset, &key2, no_props)
+    with_properties(&dataset, &key2, no_props)
         .await
         .expect("Key rotation should succeed");
 

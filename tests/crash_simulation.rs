@@ -14,8 +14,11 @@ mod common;
 
 use std::time::Duration;
 
-use common::{zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_set_property, zfs_unload_key, TestPool};
-use zfs_atomic_rekey::{DatasetName, EncryptionKey};
+use common::{
+    zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_set_property, zfs_unload_key,
+    TestPool,
+};
+use zfs_atomic_change_key::{DatasetName, EncryptionKey};
 
 // ============================================================================
 // Drop/Cleanup Tests (No ZFS Required)
@@ -108,20 +111,24 @@ async fn test_atomicity_all_or_nothing_success() {
     // Change key with multiple properties
     // If atomicity works, ALL of these must be set together with the key change
     let key2 = EncryptionKey::from_bytes([0x44; 32]);
-    zfs_atomic_rekey::change_key_with_properties(&dataset, &key2, [
-        ("test:prop0", "value0"),
-        ("test:prop1", "value1"),
-        ("test:prop2", "value2"),
-        ("test:prop3", "value3"),
-        ("test:prop4", "value4"),
-        ("test:prop5", "value5"),
-        ("test:prop6", "value6"),
-        ("test:prop7", "value7"),
-        ("test:prop8", "value8"),
-        ("test:prop9", "value9"),
-    ])
+    zfs_atomic_change_key::with_properties(
+        &dataset,
+        &key2,
+        [
+            ("test:prop0", "value0"),
+            ("test:prop1", "value1"),
+            ("test:prop2", "value2"),
+            ("test:prop3", "value3"),
+            ("test:prop4", "value4"),
+            ("test:prop5", "value5"),
+            ("test:prop6", "value6"),
+            ("test:prop7", "value7"),
+            ("test:prop8", "value8"),
+            ("test:prop9", "value9"),
+        ],
+    )
     .await
-    .expect("change_key_with_properties should succeed");
+    .expect("with_properties should succeed");
 
     // Verify ALL properties were set
     for i in 0..10 {

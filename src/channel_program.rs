@@ -7,6 +7,8 @@
 //! Channel programs are Lua scripts that execute atomically in ZFS kernel
 //! context. This module provides common parsing utilities.
 
+use crate::error::ChannelProgramError;
+
 /// Unique markers used in channel program output to avoid confusion with
 /// dataset names that might contain words like "error" or "success".
 pub const SUCCESS_MARKER: &str = "__zfs_op_success__";
@@ -29,8 +31,11 @@ pub const ERROR_MARKER: &str = "__zfs_op_error__";
 /// # Returns
 ///
 /// * `Ok(())` if the operation succeeded (success marker present)
-/// * `Err(String)` with an error message if the operation failed
-pub fn parse_channel_program_output(stdout: &str, stderr: &str) -> Result<(), String> {
+/// * `Err(ChannelProgramError)` with error details if the operation failed
+pub fn parse_channel_program_output(
+    stdout: &str,
+    stderr: &str,
+) -> Result<(), ChannelProgramError> {
     // Check for our unique success marker first - this indicates the channel
     // program completed successfully, even if there are warnings in stderr
     if stdout.contains(SUCCESS_MARKER) {
@@ -45,30 +50,37 @@ pub fn parse_channel_program_output(stdout: &str, stderr: &str) -> Result<(), St
             // Look for the error message after the marker
             if let Some(msg_start) = relevant.find(':') {
                 let msg = relevant[msg_start + 1..].trim();
-                if let Some(end) = msg.find('\n') {
-                    return Err(msg[..end].trim().to_string());
-                }
-                return Err(msg.to_string());
+                let message = if let Some(end) = msg.find('\n') {
+                    msg[..end].trim().to_string()
+                } else {
+                    msg.to_string()
+                };
+                return Err(ChannelProgramError::OperationFailed { message });
             }
-            return Err(relevant.lines().next().unwrap_or(relevant).to_string());
+            return Err(ChannelProgramError::OperationFailed {
+                message: relevant.lines().next().unwrap_or(relevant).to_string(),
+            });
         }
-        return Err(stdout.to_string());
+        return Err(ChannelProgramError::OperationFailed {
+            message: stdout.to_string(),
+        });
     }
 
     // No markers found - check stderr for ZFS-level errors
     if !stderr.is_empty() {
-        return Err(stderr.to_string());
+        return Err(ChannelProgramError::ZfsError {
+            stderr: stderr.to_string(),
+        });
     }
 
     // No success marker found - this is an error
     // The channel program should always return our success marker on success
     if stdout.is_empty() {
-        Err("Channel program returned no output (expected success marker)".to_string())
+        Err(ChannelProgramError::NoOutput)
     } else {
-        Err(format!(
-            "Channel program returned unexpected output (no success marker): {}",
-            stdout.lines().next().unwrap_or(stdout)
-        ))
+        Err(ChannelProgramError::UnexpectedOutput {
+            first_line: stdout.lines().next().unwrap_or(stdout).to_string(),
+        })
     }
 }
 

@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
-use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
 
 /// Test pool that cleans up on drop.
 struct BenchPool {
@@ -195,7 +195,7 @@ fn bench_key_rotation_by_property_count(c: &mut Criterion) {
                         // Timed: key rotation
                         let start = Instant::now();
                         rt.block_on(async {
-                            change_key_with_properties(&dataset, &new_key, properties.clone())
+                            with_properties(&dataset, &new_key, properties.clone())
                                 .await
                                 .expect("Key rotation failed");
                         });
@@ -242,13 +242,9 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
 
                 let start = Instant::now();
                 rt.block_on(async {
-                    change_key_with_properties::<[(&str, &str); 0], &str, &str>(
-                        &dataset,
-                        &new_key,
-                        [],
-                    )
-                    .await
-                    .expect("Key rotation failed");
+                    with_properties::<[(&str, &str); 0], &str, &str>(&dataset, &new_key, [])
+                        .await
+                        .expect("Key rotation failed");
                 });
                 total += start.elapsed();
 
@@ -276,7 +272,7 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
 
                 let start = Instant::now();
                 rt.block_on(async {
-                    change_key_with_properties(&dataset, &new_key, [("bench:epoch", "1")])
+                    with_properties(&dataset, &new_key, [("bench:epoch", "1")])
                         .await
                         .expect("Key rotation failed");
                 });

@@ -16,7 +16,7 @@ use common::{
     dataset_has_property, execute_channel_program, zfs_create_encrypted, zfs_load_key, zfs_mount,
     zfs_unload_key, TestPool,
 };
-use zfs_atomic_rekey::{DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{DatasetName, EncryptionKey};
 
 /// **ZFS BEHAVIOR DOCUMENTATION TEST**
 ///

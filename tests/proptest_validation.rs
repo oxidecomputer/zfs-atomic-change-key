@@ -11,7 +11,7 @@
 //! - Lua script generation produces safe output for all valid inputs
 
 use proptest::prelude::*;
-use zfs_atomic_rekey::{DatasetName, EncryptionKey, PropertyName, PropertyValue, UserProperty};
+use zfs_atomic_change_key::{DatasetName, EncryptionKey, PropertyName, PropertyValue};
 
 // ============================================================================
 // Dataset Name Fuzzing
@@ -182,48 +182,6 @@ proptest! {
         if let Ok(val) = PropertyValue::new(&s) {
             prop_assert_eq!(val.as_str(), s);
         }
-    }
-}
-
-// ============================================================================
-// UserProperty Fuzzing
-// ============================================================================
-
-proptest! {
-    /// Creating UserProperty with valid inputs should always work.
-    #[test]
-    fn user_property_with_valid_inputs_works(
-        ns in "[a-z][a-z0-9_-]{0,10}",
-        prop in "[a-z][a-z0-9_-]{0,10}",
-        value in "[a-zA-Z0-9 _-]{0,50}"
-    ) {
-        let name_str = format!("{ns}:{prop}");
-        // Leak the string to get &'static str for testing (acceptable in tests)
-        let name_static: &'static str = Box::leak(name_str.clone().into_boxed_str());
-        let name = PropertyName::new(name_static);
-        let val = PropertyValue::new(&value).unwrap();
-        let user_prop = UserProperty::new(name, val);
-
-        prop_assert_eq!(user_prop.name.as_str(), name_str);
-        prop_assert_eq!(user_prop.value.as_str(), value);
-    }
-
-    /// Multiple properties should all be validated correctly.
-    #[test]
-    fn multiple_properties_all_validated(
-        count in 0usize..10,
-        ns in "[a-z]{3,8}",
-    ) {
-        let mut properties = Vec::new();
-        for i in 0..count {
-            // Leak strings for testing (acceptable in tests)
-            let name_str: &'static str = Box::leak(format!("{ns}:prop{i}").into_boxed_str());
-            let name = PropertyName::new(name_str);
-            let value = PropertyValue::new(&format!("value{i}")).unwrap();
-            properties.push(UserProperty::new(name, value));
-        }
-        // All properties should be valid
-        prop_assert_eq!(properties.len(), count);
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::ChannelProgramError;
 
 #[test]
 fn test_success_marker() {
@@ -11,7 +12,12 @@ fn test_error_marker() {
     let stdout = format!("{}: Dataset does not exist", ERROR_MARKER);
     let result = parse_channel_program_output(&stdout, "");
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("Dataset does not exist"));
+    let err = result.unwrap_err();
+    assert!(matches!(
+        err,
+        ChannelProgramError::OperationFailed { ref message }
+        if message.contains("Dataset does not exist")
+    ));
 }
 
 #[test]
@@ -25,7 +31,12 @@ fn test_dataset_named_error() {
 fn test_stderr_error() {
     let result = parse_channel_program_output("", "cannot open 'tank': no such pool");
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("no such pool"));
+    let err = result.unwrap_err();
+    assert!(matches!(
+        err,
+        ChannelProgramError::ZfsError { ref stderr }
+        if stderr.contains("no such pool")
+    ));
 }
 
 #[test]
@@ -44,7 +55,12 @@ fn test_error_marker_with_stderr() {
     let result = parse_channel_program_output(&stdout, "additional error info");
     assert!(result.is_err());
     // Error from stdout marker is returned, not stderr
-    assert!(result.unwrap_err().contains("failed"));
+    let err = result.unwrap_err();
+    assert!(matches!(
+        err,
+        ChannelProgramError::OperationFailed { ref message }
+        if message.contains("failed")
+    ));
 }
 
 #[test]
@@ -52,7 +68,7 @@ fn test_empty_output_is_error() {
     // Empty output without success marker is an error
     let result = parse_channel_program_output("", "");
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("no output"));
+    assert!(matches!(result.unwrap_err(), ChannelProgramError::NoOutput));
 }
 
 #[test]
@@ -60,5 +76,10 @@ fn test_unexpected_output_is_error() {
     // Output without success marker is an error
     let result = parse_channel_program_output("some random output", "");
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("no success marker"));
+    let err = result.unwrap_err();
+    assert!(matches!(
+        err,
+        ChannelProgramError::UnexpectedOutput { ref first_line }
+        if first_line == "some random output"
+    ));
 }

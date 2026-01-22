@@ -3,6 +3,18 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Error types for ZFS encryption operations.
+//!
+//! This module provides error types for all failure modes:
+//!
+//! - [`Error`] - top-level error returned by [`crate::ChangeKey`] operations
+//! - [`ValidationError`] - invalid inputs (property names, values, options)
+//! - [`InvalidDataset`] - invalid dataset name format
+//! - [`InvalidProperty`] - invalid property name format
+//! - [`InvalidPropertyValue`] - invalid property value
+//! - [`CommandError`] - `zfs` command execution failures
+//! - [`ChannelProgramError`] - Lua script execution failures
+//!
+//! All errors implement [`std::error::Error`] with appropriate source chaining.
 
 mod change_key;
 mod channel_program;

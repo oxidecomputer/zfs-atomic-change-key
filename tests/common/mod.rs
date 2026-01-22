@@ -182,6 +182,48 @@ pub fn zfs_get_property(dataset: &Dataset, name: &str) -> Result<String, String>
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// Get property value and source (local, inherited, or unset).
+///
+/// Returns (value, source) where source is:
+/// - "local" if property is set on this dataset
+/// - "inherited from <parent>" if inherited
+/// - "-" if property is unset/default
+pub fn zfs_get_property_with_source(
+    dataset: &Dataset,
+    name: &str,
+) -> Result<(String, String), String> {
+    let output = Command::new("pfexec")
+        .args([
+            "zfs",
+            "get",
+            "-H",
+            "-o",
+            "value,source",
+            name,
+            dataset.as_str(),
+        ])
+        .output()
+        .map_err(|e| format!("Failed to run 'zfs get': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "'zfs get {} {}' failed: {}",
+            name,
+            dataset.as_str(),
+            stderr.trim()
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.trim();
+    let mut parts = line.split('\t');
+    let value = parts.next().unwrap_or("-").to_string();
+    let source = parts.next().unwrap_or("-").to_string();
+
+    Ok((value, source))
+}
+
 /// Helper to set a user property on a dataset.
 pub fn zfs_set_property(dataset: &Dataset, name: &str, value: &str) -> Result<(), String> {
     let output = Command::new("pfexec")

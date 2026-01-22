@@ -2,21 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Atomic ZFS encryption operations via channel programs.
+//! Atomic ZFS encryption key changes with property updates.
 //!
-//! This crate provides functions for performing atomic encryption operations
-//! on ZFS datasets using channel programs (Lua scripts that execute in the
-//! ZFS kernel context).
+//! This crate provides [`Dataset::change_key`] for atomically rotating ZFS
+//! encryption keys while updating user properties (like `oxide:epoch` for
+//! key versioning). When properties are included, the operation uses a ZFS
+//! channel program to ensure all changes occur within a single transaction
+//! group (txg).
 //!
-//! # Features
-//!
-//! - **Atomic key rotation**: Change encryption keys and update user properties
-//!   (like `oxide:epoch`) in a single transaction via ZFS channel programs.
-//! - **Secure key handling**: Keys are never exposed in process argument lists;
-//!   they're embedded in Lua scripts piped via stdin.
-//! - **Multiple key formats**: Support for hex, raw, and passphrase key formats.
-//!
-//! # Example
+//! # Quick Start
 //!
 //! ```no_run
 //! use zfs_atomic_change_key::{Dataset, Key};
@@ -24,26 +18,57 @@
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let dataset = Dataset::new("tank/secure-data")?;
 //!
-//! // Rotate the key atomically with property updates
+//! // Key change with property updates (atomic via channel program)
 //! dataset.change_key(Key::hex([0x01; 32]))
 //!     .property("oxide:epoch", "2")
-//!     .property("oxide:rotated_at", "2024-01-15T12:00:00Z")
+//!     .property("oxide:rotated_at", "2024-01-15")
 //!     .await?;
+//!
+//! // Key-only change (direct zfs change-key, faster)
+//! dataset.change_key(Key::hex([0xAA; 32])).await?;
 //! # Ok(())
 //! # }
 //! ```
 //!
+//! # Key Formats
+//!
+//! Three key formats are supported via the [`Key`] enum:
+//!
+//! - [`Key::hex`] - 32 bytes encoded as 64 hex characters
+//! - [`Key::raw`] - 32 raw bytes (binary)
+//! - [`Key::passphrase`] - 8-512 byte string processed through PBKDF2
+//!
+//! # Atomicity
+//!
+//! With properties, the crate generates a Lua channel program that:
+//! 1. Saves current property values (for rollback)
+//! 2. Sets all properties to new values
+//! 3. Changes the encryption key (point of no return)
+//!
+//! If any step fails before the key change, properties are rolled back.
+//! The key change is the final, irreversible commit point.
+//!
 //! # Security
 //!
-//! Keys are handled securely:
-//! - Never passed as command-line arguments (which would be visible in `ps`)
-//! - Embedded in dynamically-generated Lua scripts piped to `zfs program` via stdin
-//! - Zeroed on drop via the [`Key`] type
+//! - Keys are never passed as command-line arguments (`ps`-safe)
+//! - Key material is embedded in Lua scripts piped via stdin
+//! - [`Key`] uses `zeroize` for secure memory clearing on drop
+//! - All inputs are validated to prevent Lua injection
 //!
 //! # Requirements
 //!
-//! - ZFS with channel program support (ZFS 0.7.0+)
-//! - Root privileges (channel programs run in kernel context)
+//! - ZFS with channel program support (illumos, ZFS 0.7.0+)
+//! - Root privileges (`pfexec` on illumos)
+//! - Dataset must be an encryption root with key loaded
+//!
+//! # Error Handling
+//!
+//! All operations return [`Error`], which wraps:
+//! - [`ValidationError`] - invalid inputs (dataset name, property name/value)
+//! - [`CommandError`] - `zfs` command execution failures
+//! - [`error::ChannelProgramError`] - Lua script execution failures
+
+#![warn(missing_docs)]
 
 mod change_key;
 mod channel_program;
@@ -51,7 +76,7 @@ pub mod error;
 mod execute;
 mod validate;
 
-pub use change_key::{ChangeKey, Key};
+pub use change_key::{ChangeKey, Key, KeyFormat};
 pub use error::{
     CommandError, CommandFailureInfo, Error, InvalidDataset, InvalidProperty, InvalidPropertyValue,
     ValidationError, MAX_DATASET_NAME_LEN, MAX_PROPERTIES, MAX_PROPERTY_NAME_LEN,

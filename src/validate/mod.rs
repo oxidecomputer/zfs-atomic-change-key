@@ -4,9 +4,16 @@
 
 //! Validated types for ZFS names to prevent injection attacks.
 //!
-//! ZFS dataset and pool names are embedded in Lua scripts for channel programs.
-//! Without validation, specially crafted names could inject arbitrary Lua code.
-//! These newtypes ensure names contain only safe characters.
+//! This module provides validated wrapper types for ZFS identifiers:
+//!
+//! - [`Dataset`] - validated dataset name (public, used in [`crate::ChangeKey`])
+//! - [`Pool`] - pool name extracted from a dataset path
+//! - [`Property`] - validated user property name (`namespace:property` format)
+//! - [`PropertyValue`] - validated property value
+//!
+//! These types prevent Lua injection when names are embedded in channel program
+//! scripts. Without validation, specially crafted names could inject arbitrary
+//! Lua code that executes in kernel context.
 
 mod dataset_name;
 mod pool_name;

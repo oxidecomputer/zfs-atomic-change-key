@@ -1,3 +1,4 @@
+use super::lua_gen::{generate_change_key_lua, properties_to_lua_table, ValidatedProperty};
 use super::*;
 use crate::channel_program::{ERROR_MARKER, SUCCESS_MARKER};
 

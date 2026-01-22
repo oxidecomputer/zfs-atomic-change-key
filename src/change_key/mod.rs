@@ -24,158 +24,19 @@
 //! in a dynamically-generated Lua script and piped via stdin. All inputs are
 //! validated to prevent Lua injection attacks.
 
-use crate::channel_program::{parse_channel_program_output, ERROR_MARKER, SUCCESS_MARKER};
+mod key;
+mod lua_gen;
+
+pub use key::{Key, KeyFormat};
+
+use crate::channel_program::parse_channel_program_output;
 use crate::error::{Error, ValidationError, MAX_PROPERTIES};
 use crate::execute::{
     execute_with_stdin, format_key_for_stdin, zfs_change_key_command, zfs_program_command,
 };
 use crate::validate::Dataset;
-use zeroize::{Zeroize, ZeroizeOnDrop};
-
-// =============================================================================
-// Key Format Types
-// =============================================================================
-
-/// The format of encryption key material.
-///
-/// ZFS supports three key formats that determine how key material is
-/// interpreted when loading or changing encryption keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyFormat {
-    /// Hexadecimal encoding: 64 hex characters representing 32 bytes.
-    Hex,
-    /// Raw binary: exactly 32 bytes of key material.
-    Raw,
-    /// Passphrase: 8-512 byte string processed through PBKDF2.
-    Passphrase,
-}
-
-impl KeyFormat {
-    /// Return the ZFS property value for this key format.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Hex => "hex",
-            Self::Raw => "raw",
-            Self::Passphrase => "passphrase",
-        }
-    }
-}
-
-impl std::fmt::Display for KeyFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-// =============================================================================
-// Key Material
-// =============================================================================
-
-/// Key material with automatic secure zeroing on drop.
-///
-/// Uses the `zeroize` crate for all variants to ensure key material
-/// is securely cleared from memory using volatile writes and memory barriers.
-///
-/// Note: `Clone` is intentionally not derived to prevent accidental
-/// key duplication. If you need to duplicate a key (rare), explicitly
-/// extract and re-wrap the key material.
-#[derive(Zeroize, ZeroizeOnDrop)]
-pub enum Key {
-    /// 32 raw bytes (keyformat=raw).
-    Raw([u8; 32]),
-    /// 32 bytes stored internally, encoded as 64 hex chars (keyformat=hex).
-    Hex([u8; 32]),
-    /// 8-512 byte passphrase (keyformat=passphrase, PBKDF2 processed).
-    /// Note: zeroize crate supports String natively.
-    Passphrase(String),
-}
-
-impl Key {
-    /// Create hex-format key material from 32 bytes.
-    ///
-    /// The bytes will be hex-encoded when passed to ZFS.
-    pub fn hex(bytes: [u8; 32]) -> Self {
-        Self::Hex(bytes)
-    }
-
-    /// Create raw-format key material from 32 bytes.
-    ///
-    /// The bytes will be passed directly to ZFS without encoding.
-    pub fn raw(bytes: [u8; 32]) -> Self {
-        Self::Raw(bytes)
-    }
-
-    /// Create passphrase key material.
-    ///
-    /// The passphrase must be 8-512 bytes. ZFS processes it through PBKDF2
-    /// with the dataset's configured iteration count.
-    pub fn passphrase(s: impl Into<String>) -> Result<Self, ValidationError> {
-        let s = s.into();
-        if s.len() < 8 || s.len() > 512 {
-            return Err(ValidationError::PassphraseLengthInvalid { len: s.len() });
-        }
-        Ok(Self::Passphrase(s))
-    }
-
-    /// Return the ZFS keyformat for this key material.
-    pub fn format(&self) -> KeyFormat {
-        match self {
-            Self::Raw(_) => KeyFormat::Raw,
-            Self::Hex(_) => KeyFormat::Hex,
-            Self::Passphrase(_) => KeyFormat::Passphrase,
-        }
-    }
-
-    /// Expose the raw bytes of the key (for Raw and Hex variants).
-    ///
-    /// # Security
-    ///
-    /// This method exposes the secret key material directly.
-    ///
-    /// # Panics
-    ///
-    /// Panics if called on a Passphrase variant.
-    pub fn expose_secret(&self) -> &[u8; 32] {
-        match self {
-            Self::Raw(bytes) | Self::Hex(bytes) => bytes,
-            Self::Passphrase(_) => panic!("expose_secret() not available for Passphrase"),
-        }
-    }
-
-    /// Encode key material as a Lua string literal (without quotes).
-    ///
-    /// # Security
-    ///
-    /// The returned string contains key material and MUST be zeroized after use.
-    fn to_lua_string(&self) -> String {
-        match self {
-            Self::Hex(bytes) => {
-                // 64 hex characters, safe for Lua strings
-                hex::encode(bytes)
-            }
-            Self::Raw(bytes) => {
-                // Encode as Lua hex escapes: \xAA\xBB\xCC...
-                // This ensures binary data is safely embedded in Lua strings
-                bytes.iter().map(|b| format!("\\x{:02x}", b)).collect()
-            }
-            Self::Passphrase(s) => {
-                // Escape special Lua characters
-                escape_lua_string(s)
-            }
-        }
-    }
-}
-
-impl std::fmt::Debug for Key {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Never print actual key material
-        match self {
-            Self::Raw(_) => f.write_str("Key::Raw([REDACTED])"),
-            Self::Hex(_) => f.write_str("Key::Hex([REDACTED])"),
-            Self::Passphrase(_) => f.write_str("Key::Passphrase([REDACTED])"),
-        }
-    }
-}
+use lua_gen::{generate_change_key_lua, ValidatedProperty};
+use zeroize::Zeroize;
 
 // =============================================================================
 // Change Key Builder (Fluent API)
@@ -418,7 +279,7 @@ impl std::fmt::Debug for ChangeKey<'_> {
 impl Dataset {
     /// Start building a key change operation for this dataset.
     ///
-    /// Returns a [`ChangeKeyBuilder`] that can be configured with properties
+    /// Returns a [`ChangeKey`] builder that can be configured with properties
     /// and options, then awaited to execute.
     ///
     /// # Example
@@ -444,109 +305,9 @@ impl Dataset {
     }
 }
 
-/// Escape a string for safe embedding in a Lua double-quoted string.
-fn escape_lua_string(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => result.push_str("\\\\"),
-            '"' => result.push_str("\\\""),
-            '\n' => result.push_str("\\n"),
-            '\r' => result.push_str("\\r"),
-            '\t' => result.push_str("\\t"),
-            '\0' => result.push_str("\\0"),
-            c if c.is_control() => {
-                // Escape other control chars as \xNN
-                for byte in c.to_string().bytes() {
-                    result.push_str(&format!("\\x{:02x}", byte));
-                }
-            }
-            c => result.push(c),
-        }
-    }
-    result
-}
-
 /// Validate that a keylocation value is valid.
 fn is_valid_keylocation(loc: &str) -> bool {
     loc == "prompt" || loc.starts_with("file://") || loc.starts_with("https://")
-}
-
-// =============================================================================
-// Lua Generation Helpers
-// =============================================================================
-
-/// A validated (name, value) property pair for internal use.
-struct ValidatedProperty {
-    name: String,
-    value: String,
-}
-
-/// Generate a Lua table literal for the properties array.
-///
-/// Produces: `{ { name = "foo:bar", value = "baz" }, ... }`
-fn properties_to_lua_table(properties: &[ValidatedProperty]) -> String {
-    if properties.is_empty() {
-        return "{}".to_string();
-    }
-
-    let entries: Vec<String> = properties
-        .iter()
-        .map(|prop| format!("{{ name = \"{}\", value = \"{}\" }}", prop.name, prop.value))
-        .collect();
-
-    format!("{{\n    {}\n}}", entries.join(",\n    "))
-}
-
-// =============================================================================
-// Main Lua Generation
-// =============================================================================
-
-/// Generate the Lua channel program for atomic key change with property updates.
-///
-/// The key and other parameters are embedded directly in the script to avoid
-/// exposing them in process argument lists.
-///
-/// # Operation Order (rollback-safe)
-///
-/// 1. Read current values of all properties (saved for potential rollback)
-/// 2. Set all properties to new values
-///    - If any fails → rollback all properties set so far, return error
-/// 3. Change encryption key (point of no return)
-///    - If fails → rollback all properties, return error
-/// 4. Return success
-///
-/// This order ensures properties are set BEFORE the key change, so they can
-/// be rolled back if the key change fails. The key change is the final,
-/// irreversible operation.
-///
-/// # Panics
-///
-/// Panics if `properties` is empty. Callers should use the direct `zfs change-key`
-/// path for key-only changes (no properties).
-fn generate_change_key_lua(
-    dataset: &Dataset,
-    key: &Key,
-    properties: &[ValidatedProperty],
-) -> String {
-    assert!(
-        !properties.is_empty(),
-        "Use direct zfs change-key path for key-only changes"
-    );
-
-    // Get the Lua string representation of the key
-    let key_lua = key.to_lua_string();
-    let keyformat = key.format().as_str();
-
-    format!(
-        include_str!("../lua/change_key_with_props.lua"),
-        dataset = dataset.as_str(),
-        new_key = key_lua,
-        keyformat = keyformat,
-        success_marker = SUCCESS_MARKER,
-        error_marker = ERROR_MARKER,
-        properties_lua = properties_to_lua_table(properties),
-    )
 }
 
 // =============================================================================
@@ -628,7 +389,7 @@ mod tests;
 /// and should only be used in tests.
 #[doc(hidden)]
 pub mod test_helpers {
-    use super::*;
+    use crate::channel_program::{ERROR_MARKER, SUCCESS_MARKER};
 
     /// Generate a Lua channel program script with arbitrary properties.
     ///

@@ -15,26 +15,61 @@ pub const MAX_DATASET_NAME_LEN: usize = 255;
 /// when embedded in channel program scripts.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 pub enum InvalidDataset {
+    /// Dataset name is empty.
     #[error("dataset name cannot be empty")]
     Empty,
 
+    /// Dataset name contains a character not in the allowed set.
+    ///
+    /// Allowed: alphanumeric, `/`, `_`, `-`, `.`, `:`.
     #[error("dataset name '{name}' contains invalid character '{c}'")]
-    InvalidCharacter { name: String, c: char },
+    InvalidCharacter {
+        /// The invalid dataset name.
+        name: String,
+        /// The first invalid character found.
+        c: char,
+    },
 
+    /// Dataset name exceeds the maximum length.
     #[error("dataset name is too long ({len} bytes, max {max})")]
-    TooLong { len: usize, max: usize },
+    TooLong {
+        /// Actual length of the name.
+        len: usize,
+        /// Maximum allowed length ([`MAX_DATASET_NAME_LEN`]).
+        max: usize,
+    },
 
+    /// Dataset name starts or ends with `/`.
     #[error("dataset name '{name}' cannot start or end with '/'")]
-    StartsOrEndsWithSlash { name: String },
+    StartsOrEndsWithSlash {
+        /// The invalid dataset name.
+        name: String,
+    },
 
+    /// Dataset name contains `//`.
     #[error("dataset name '{name}' cannot contain consecutive slashes")]
-    ConsecutiveSlashes { name: String },
+    ConsecutiveSlashes {
+        /// The invalid dataset name.
+        name: String,
+    },
 
+    /// Attempted to change key on a snapshot (contains `@`).
+    ///
+    /// Snapshots inherit encryption from their parent dataset.
     #[error("cannot change encryption key on snapshot '{name}' (snapshots inherit encryption from their parent dataset)")]
-    IsSnapshot { name: String },
+    IsSnapshot {
+        /// The snapshot name.
+        name: String,
+    },
 
+    /// Attempted to change key on a bookmark (contains `#`).
+    ///
+    /// Bookmarks are references to snapshots, not actual datasets.
     #[error("cannot change encryption key on bookmark '{name}' (bookmarks are references, not datasets)")]
-    IsBookmark { name: String },
+    IsBookmark {
+        /// The bookmark name.
+        name: String,
+    },
 }
 
 impl InvalidDataset {

@@ -10,13 +10,31 @@
 pub const MAX_PROPERTY_VALUE_LEN: usize = 8191;
 
 /// Error for invalid property values.
+///
+/// Property values must not contain characters that could enable Lua injection
+/// when embedded in channel program scripts.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 pub enum InvalidPropertyValue {
+    /// Property value contains an unsafe character.
+    ///
+    /// Forbidden: quotes (`"`, `'`), backslash (`\`), brackets (`[`, `]`),
+    /// and control characters.
     #[error("property value '{value}' contains invalid character '{c}'")]
-    InvalidCharacter { value: String, c: char },
+    InvalidCharacter {
+        /// The invalid property value (may be truncated in display).
+        value: String,
+        /// The first invalid character found.
+        c: char,
+    },
 
+    /// Property value exceeds the maximum length.
     #[error("property value is too long ({len} bytes, max {max})")]
-    TooLong { len: usize, max: usize },
+    TooLong {
+        /// Actual length of the value.
+        len: usize,
+        /// Maximum allowed length ([`MAX_PROPERTY_VALUE_LEN`]).
+        max: usize,
+    },
 }
 
 impl InvalidPropertyValue {

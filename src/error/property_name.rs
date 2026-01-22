@@ -24,24 +24,53 @@
 pub const MAX_PROPERTY_NAME_LEN: usize = 247;
 
 /// Error for invalid property names.
+///
+/// ZFS user properties must follow the `namespace:property` format.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 pub enum InvalidProperty {
+    /// Property name is empty.
     #[error("property name cannot be empty")]
     Empty,
 
+    /// Property name contains a character not in the allowed set.
+    ///
+    /// Allowed: alphanumeric, `_`, `-`, `.`, `:` (exactly one colon required).
     #[error("property name '{name}' contains invalid character '{c}'")]
-    InvalidCharacter { name: String, c: char },
+    InvalidCharacter {
+        /// The invalid property name.
+        name: String,
+        /// The first invalid character found.
+        c: char,
+    },
 
+    /// Property name exceeds the maximum length.
     #[error("property name is too long ({len} bytes, max {max})")]
-    TooLong { len: usize, max: usize },
+    TooLong {
+        /// Actual length of the name.
+        len: usize,
+        /// Maximum allowed length ([`MAX_PROPERTY_NAME_LEN`]).
+        max: usize,
+    },
 
+    /// Property name doesn't have exactly one colon.
+    ///
+    /// User properties must be `namespace:property` format.
     #[error(
         "property name '{name}' must be in 'namespace:property' format with exactly one colon"
     )]
-    MissingOrMultipleColons { name: String },
+    MissingOrMultipleColons {
+        /// The invalid property name.
+        name: String,
+    },
 
+    /// Property name has empty namespace or property part.
+    ///
+    /// Neither side of the colon can be empty.
     #[error("property name '{name}' has empty namespace or property component")]
-    EmptyNamespaceOrProperty { name: String },
+    EmptyNamespaceOrProperty {
+        /// The invalid property name.
+        name: String,
+    },
 }
 
 impl InvalidProperty {

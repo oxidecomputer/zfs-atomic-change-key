@@ -19,30 +19,59 @@ use super::{InvalidProperty, InvalidPropertyValue};
 /// stay well within channel program resource limits.
 pub const MAX_PROPERTIES: usize = 4_096;
 
-/// Validation error for property names or values.
+/// Validation error for [`ChangeKey`](crate::ChangeKey) builder inputs.
+///
+/// Returned when property names, values, or key options fail validation.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 pub enum ValidationError {
+    /// Property name failed validation.
     #[error("invalid property name '{name}': {source}")]
     PropertyName {
+        /// The invalid property name.
         name: String,
+        /// Details about why validation failed.
         source: InvalidProperty,
     },
 
+    /// Property value failed validation.
     #[error("invalid property value '{value}': {source}")]
     PropertyValue {
+        /// The invalid property value.
         value: String,
+        /// Details about why validation failed.
         source: InvalidPropertyValue,
     },
 
+    /// Too many properties for a single channel program.
+    ///
+    /// ZFS channel programs have a 100MB memory limit.
     #[error("too many properties ({count}), maximum is {max}")]
-    TooManyProperties { count: usize, max: usize },
+    TooManyProperties {
+        /// Number of properties provided.
+        count: usize,
+        /// Maximum allowed ([`MAX_PROPERTIES`]).
+        max: usize,
+    },
 
+    /// `pbkdf2iters` was set but key format isn't passphrase.
+    ///
+    /// PBKDF2 iteration count only applies to passphrase keys.
     #[error("pbkdf2iters can only be set with passphrase key format")]
     Pbkdf2ItersRequiresPassphrase,
 
+    /// Passphrase length is outside the 8-512 byte range.
     #[error("passphrase must be 8-512 bytes, got {len} bytes")]
-    PassphraseLengthInvalid { len: usize },
+    PassphraseLengthInvalid {
+        /// Actual passphrase length.
+        len: usize,
+    },
 
+    /// Invalid keylocation format.
+    ///
+    /// Must be `prompt`, `file://...`, or `https://...`.
     #[error("invalid keylocation '{value}': must be 'prompt', 'file://...', or 'https://...'")]
-    InvalidKeylocation { value: String },
+    InvalidKeylocation {
+        /// The invalid keylocation value.
+        value: String,
+    },
 }

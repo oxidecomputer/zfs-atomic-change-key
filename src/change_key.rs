@@ -115,16 +115,10 @@ fn build_read_properties_lua(properties: &[UserProperty]) -> String {
     properties
         .iter()
         .map(|prop| {
-            let name = prop.name.as_str();
-            let var = lua_var_name(&prop.name);
             format!(
-                r#"
--- Read current value of {name}
-local val_{var} = zfs.get_prop(dataset, "{name}")
-if val_{var} ~= "-" then
-    saved_props["{name}"] = val_{var}
-end
-"#
+                include_str!("lua/snippet_read_prop.lua"),
+                name = prop.name.as_str(),
+                var = lua_var_name(&prop.name),
             )
         })
         .collect()
@@ -137,12 +131,10 @@ fn build_partial_rollback_lua(properties: &[UserProperty], indent: &str) -> Stri
     properties
         .iter()
         .map(|prop| {
-            let name = prop.name.as_str();
             format!(
-                r#"{indent}if saved_props["{name}"] then
-{indent}    zfs.sync.set_prop(dataset, "{name}", saved_props["{name}"])
-{indent}end
-"#
+                include_str!("lua/snippet_rollback_prop.lua"),
+                indent = indent,
+                name = prop.name.as_str(),
             )
         })
         .collect()
@@ -156,10 +148,6 @@ fn build_set_properties_lua(properties: &[UserProperty]) -> String {
         .iter()
         .enumerate()
         .map(|(i, prop)| {
-            let name = prop.name.as_str();
-            let value = prop.value.as_str();
-
-            // Generate rollback code for properties set so far (0..i)
             let rollback_already_set = if i == 0 {
                 "    -- No properties set yet, nothing to rollback".to_string()
             } else {
@@ -167,15 +155,10 @@ fn build_set_properties_lua(properties: &[UserProperty]) -> String {
             };
 
             format!(
-                r#"
--- Set property: {name}
-err = zfs.sync.set_prop(dataset, "{name}", "{value}")
-if err ~= 0 then
-    -- Rollback properties set so far (best effort)
-{rollback_already_set}
-    return {{ [ERROR] = "Failed to set {name}", error_code = err }}
-end
-"#
+                include_str!("lua/snippet_set_prop.lua"),
+                name = prop.name.as_str(),
+                value = prop.value.as_str(),
+                rollback_already_set = rollback_already_set,
             )
         })
         .collect()

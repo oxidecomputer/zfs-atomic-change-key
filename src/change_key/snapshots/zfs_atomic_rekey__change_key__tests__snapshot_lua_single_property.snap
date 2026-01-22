@@ -34,7 +34,7 @@ err = zfs.sync.set_prop(dataset, "oxide:epoch", "1")
 if err ~= 0 then
     -- Rollback properties set so far (best effort)
     -- No properties set yet, nothing to rollback
-    return { [ERROR] = "Failed to set oxide:epoch", error_code = err }
+    return {{ [ERROR] = "Failed to set oxide:epoch", error_code = err }}
 end
 
 -- Phase 3: Change the encryption key (point of no return)

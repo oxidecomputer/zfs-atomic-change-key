@@ -1,0 +1,256 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Command execution utilities for ZFS operations.
+
+use std::process::Output;
+use tokio::process::Command;
+
+use crate::error::{CommandFailureInfo, ExecutionError};
+
+/// Path to the ZFS command.
+pub(crate) const ZFS: &str = "/usr/sbin/zfs";
+
+/// Path to pfexec for privilege escalation.
+pub(crate) const PFEXEC: &str = "/usr/bin/pfexec";
+
+/// Convert a Command to a string representation for error messages.
+fn command_to_string(command: &std::process::Command) -> String {
+    let program = command.get_program().to_string_lossy();
+    let args: Vec<_> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy())
+        .collect();
+
+    if args.is_empty() {
+        program.to_string()
+    } else {
+        format!("{} {}", program, args.join(" "))
+    }
+}
+
+/// Convert command output to an ExecutionError.
+fn output_to_exec_error(command: &std::process::Command, output: &Output) -> ExecutionError {
+    ExecutionError::CommandFailure(Box::new(CommandFailureInfo {
+        command: command_to_string(command),
+        status: output.status,
+        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+    }))
+}
+
+/// Execute a command with stdin input asynchronously.
+///
+/// This is used to pipe Lua scripts to `zfs program` without exposing
+/// sensitive data in command-line arguments.
+pub(crate) async fn execute_with_stdin(
+    command: &mut Command,
+    stdin_data: &[u8],
+) -> Result<Output, ExecutionError> {
+    use tokio::io::AsyncWriteExt;
+
+    command.stdin(std::process::Stdio::piped());
+    command.stdout(std::process::Stdio::piped());
+    command.stderr(std::process::Stdio::piped());
+
+    let mut child = command
+        .spawn()
+        .map_err(|err| ExecutionError::ExecutionStart {
+            command: command_to_string(command.as_std()),
+            err,
+        })?;
+
+    // Write stdin data
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(stdin_data)
+            .await
+            .map_err(|err| ExecutionError::ExecutionStart {
+                command: command_to_string(command.as_std()),
+                err,
+            })?;
+        // Drop stdin to signal EOF
+    }
+
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|err| ExecutionError::ExecutionStart {
+            command: command_to_string(command.as_std()),
+            err,
+        })?;
+
+    if !output.status.success() {
+        return Err(output_to_exec_error(command.as_std(), &output));
+    }
+
+    Ok(output)
+}
+
+/// Create a command for running ZFS channel programs.
+///
+/// The Lua script should be piped to stdin using `execute_with_stdin`.
+pub(crate) fn zfs_program_command(pool: &str) -> Command {
+    let mut cmd = Command::new(PFEXEC);
+    cmd.env_clear();
+    cmd.env("LC_ALL", "C.UTF-8");
+    cmd.args([ZFS, "program", pool, "/dev/stdin"]);
+    cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    #[test]
+    fn test_command_to_string_no_args() {
+        let cmd = std::process::Command::new("/usr/bin/echo");
+        assert_eq!(command_to_string(&cmd), "/usr/bin/echo");
+    }
+
+    #[test]
+    fn test_command_to_string_with_args() {
+        let mut cmd = std::process::Command::new("/usr/sbin/zfs");
+        cmd.args(["list", "-H", "tank/dataset"]);
+        assert_eq!(
+            command_to_string(&cmd),
+            "/usr/sbin/zfs list -H tank/dataset"
+        );
+    }
+
+    #[test]
+    fn test_command_to_string_with_spaces_in_args() {
+        let mut cmd = std::process::Command::new("/bin/test");
+        cmd.args(["arg with spaces", "another arg"]);
+        // Note: command_to_string doesn't quote args, just joins with spaces
+        assert_eq!(
+            command_to_string(&cmd),
+            "/bin/test arg with spaces another arg"
+        );
+    }
+
+    #[test]
+    fn test_output_to_exec_error() {
+        let mut cmd = std::process::Command::new("/usr/sbin/zfs");
+        cmd.args(["destroy", "tank/test"]);
+
+        let output = Output {
+            status: ExitStatus::from_raw(256), // exit code 1
+            stdout: b"some output".to_vec(),
+            stderr: b"dataset is busy".to_vec(),
+        };
+
+        let err = output_to_exec_error(&cmd, &output);
+
+        match err {
+            ExecutionError::CommandFailure(info) => {
+                assert!(info.command.contains("/usr/sbin/zfs"));
+                assert!(info.command.contains("destroy"));
+                assert!(info.command.contains("tank/test"));
+                assert_eq!(info.stdout, "some output");
+                assert_eq!(info.stderr, "dataset is busy");
+            }
+            _ => panic!("Expected CommandFailure variant"),
+        }
+    }
+
+    #[test]
+    fn test_zfs_program_command_structure() {
+        let cmd = zfs_program_command("testpool");
+        let std_cmd = cmd.as_std();
+
+        // Verify the program is pfexec
+        assert_eq!(std_cmd.get_program(), PFEXEC);
+
+        // Verify the arguments
+        let args: Vec<_> = std_cmd.get_args().collect();
+        assert_eq!(args.len(), 4);
+        assert_eq!(args[0], ZFS);
+        assert_eq!(args[1], "program");
+        assert_eq!(args[2], "testpool");
+        assert_eq!(args[3], "/dev/stdin");
+    }
+
+    #[test]
+    fn test_zfs_program_command_env_cleared() {
+        // Set an environment variable before creating command
+        std::env::set_var("TEST_VAR_FOR_ZFS_ATOMIC_REKEY", "should_not_appear");
+
+        let cmd = zfs_program_command("tank");
+        let std_cmd = cmd.as_std();
+
+        // The command should have env_clear() called, so env vars from parent
+        // should not be inherited. We can only verify LC_ALL is set.
+        let envs: Vec<_> = std_cmd.get_envs().collect();
+
+        // Should have exactly one env var: LC_ALL
+        assert_eq!(envs.len(), 1);
+        assert_eq!(envs[0].0, "LC_ALL");
+        assert_eq!(envs[0].1, Some(std::ffi::OsStr::new("C.UTF-8")));
+
+        // Clean up
+        std::env::remove_var("TEST_VAR_FOR_ZFS_ATOMIC_REKEY");
+    }
+
+    #[test]
+    fn test_zfs_program_command_pool_with_special_chars() {
+        // Pool names with valid ZFS characters
+        let cmd = zfs_program_command("my-pool_123");
+        let std_cmd = cmd.as_std();
+
+        let args: Vec<_> = std_cmd.get_args().collect();
+        assert_eq!(args[2], "my-pool_123");
+    }
+
+    #[tokio::test]
+    async fn test_execute_with_stdin_success() {
+        // Use 'cat' as a simple command that echoes stdin to stdout
+        let mut cmd = Command::new("cat");
+        let input = b"hello world";
+
+        let result = execute_with_stdin(&mut cmd, input).await;
+
+        match result {
+            Ok(output) => {
+                assert_eq!(output.stdout, b"hello world");
+                assert!(output.status.success());
+            }
+            Err(e) => panic!("Expected success, got error: {:?}", e),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_execute_with_stdin_command_failure() {
+        // Use 'false' command which always exits with status 1
+        let mut cmd = Command::new("false");
+
+        let result = execute_with_stdin(&mut cmd, b"").await;
+
+        assert!(result.is_err());
+        match result.unwrap_err() {
+            ExecutionError::CommandFailure(info) => {
+                assert!(!info.status.success());
+            }
+            _ => panic!("Expected CommandFailure variant"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_execute_with_stdin_nonexistent_command() {
+        let mut cmd = Command::new("/nonexistent/command/path");
+
+        let result = execute_with_stdin(&mut cmd, b"test").await;
+
+        assert!(result.is_err());
+        match result.unwrap_err() {
+            ExecutionError::ExecutionStart { command, err } => {
+                assert!(command.contains("/nonexistent/command/path"));
+                assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+            }
+            _ => panic!("Expected ExecutionStart variant"),
+        }
+    }
+}

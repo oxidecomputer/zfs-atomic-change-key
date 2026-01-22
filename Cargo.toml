@@ -1,0 +1,20 @@
+[package]
+name = "zfs-atomic-rekey"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+description = "Atomically change ZFS encryption keys with user properties via channel programs"
+repository = "https://github.com/oxidecomputer/omicron"
+
+[dependencies]
+hex = "0.4"
+thiserror = "1"
+tokio = { version = "1", features = ["process", "io-util", "rt"] }
+zeroize = { version = "1.8", features = ["zeroize_derive"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
+proptest = "1.4"
+tempfile = "3"
+rand = "0.9"
+insta = "1.41"

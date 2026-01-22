@@ -1,0 +1,15 @@
+# Build artifacts
+/target/
+
+# Cargo.lock is not committed for libraries
+# https://doc.rust-lang.org/cargo/faq.html#why-have-cargolock-in-version-control
+Cargo.lock
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# macOS
+.DS_Store

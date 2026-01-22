@@ -23,27 +23,18 @@ if not zfs.exists(dataset) then
     }
 end
 
--- Verify dataset is encrypted
-local encryption = zfs.get_prop(dataset, "encryption")
-if encryption == "off" then
+-- Verify dataset is ready for key change using zfs.check.change_key
+-- This validates in one call that the dataset is:
+-- 1. Encrypted (not encryption=off)
+-- 2. An encryption root (not inheriting encryption from parent)
+-- 3. Has its key loaded (keystatus=available)
+-- Note: zfs.get_prop doesn't reliably expose encryption properties in channel
+-- programs, so we use zfs.check.change_key instead.
+local check_err = zfs.check.change_key(dataset, new_key, "hex")
+if check_err ~= 0 then
     return {
-        [ERROR] = "Dataset is not encrypted: " .. dataset
-    }
-end
-
--- Verify this dataset is an encryption root (not inheriting encryption)
-local encroot = zfs.get_prop(dataset, "encryptionroot")
-if encroot ~= dataset then
-    return {
-        [ERROR] = "Dataset is not an encryption root (inherits from " .. encroot .. "): " .. dataset
-    }
-end
-
--- Verify the encryption key is loaded
-local keystatus = zfs.get_prop(dataset, "keystatus")
-if keystatus ~= "available" then
-    return {
-        [ERROR] = "Encryption key is not loaded (keystatus=" .. keystatus .. "): " .. dataset
+        [ERROR] = "Dataset is not ready for key change (not encrypted, not an encryption root, or key not loaded): " .. dataset,
+        error_code = check_err
     }
 end
 

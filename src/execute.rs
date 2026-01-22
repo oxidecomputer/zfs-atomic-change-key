@@ -88,14 +88,42 @@ pub(crate) async fn execute_with_stdin(
     Ok(output)
 }
 
+/// Maximum instruction limit for ZFS channel programs.
+///
+/// This is the documented maximum for `zfs program -t`. The kernel tunable
+/// `zfs_lua_max_instrlimit` can lower this, but the documented default maximum
+/// is 100 million instructions.
+const ZFS_PROGRAM_MAX_INSTRLIMIT: &str = "100000000";
+
+/// Maximum memory limit for ZFS channel programs.
+///
+/// This is the documented maximum for `zfs program -m`. The kernel tunable
+/// `zfs_lua_max_memlimit` can lower this, but the documented default maximum
+/// is 100 MB.
+const ZFS_PROGRAM_MAX_MEMLIMIT: &str = "104857600";
+
 /// Create a command for running ZFS channel programs.
 ///
 /// The Lua script should be piped to stdin using `execute_with_stdin`.
+///
+/// We explicitly request the maximum documented resource limits to ensure
+/// the channel program has sufficient resources to complete. If the kernel
+/// has lower limits configured (via `zfs_lua_max_instrlimit` or
+/// `zfs_lua_max_memlimit`), the command will fail with a clear error.
 pub(crate) fn zfs_program_command(pool: &str) -> Command {
     let mut cmd = Command::new(PFEXEC);
     cmd.env_clear();
     cmd.env("LC_ALL", "C.UTF-8");
-    cmd.args([ZFS, "program", pool, "/dev/stdin"]);
+    cmd.args([
+        ZFS,
+        "program",
+        "-t",
+        ZFS_PROGRAM_MAX_INSTRLIMIT,
+        "-m",
+        ZFS_PROGRAM_MAX_MEMLIMIT,
+        pool,
+        "/dev/stdin",
+    ]);
     cmd
 }
 
@@ -181,13 +209,17 @@ mod tests {
         // Verify the program is pfexec
         assert_eq!(std_cmd.get_program(), PFEXEC);
 
-        // Verify the arguments
+        // Verify the arguments include explicit resource limits
         let args: Vec<_> = std_cmd.get_args().collect();
-        assert_eq!(args.len(), 4);
+        assert_eq!(args.len(), 8);
         assert_eq!(args[0], ZFS);
         assert_eq!(args[1], "program");
-        assert_eq!(args[2], "testpool");
-        assert_eq!(args[3], "/dev/stdin");
+        assert_eq!(args[2], "-t");
+        assert_eq!(args[3], ZFS_PROGRAM_MAX_INSTRLIMIT);
+        assert_eq!(args[4], "-m");
+        assert_eq!(args[5], ZFS_PROGRAM_MAX_MEMLIMIT);
+        assert_eq!(args[6], "testpool");
+        assert_eq!(args[7], "/dev/stdin");
     }
 
     #[test]
@@ -218,7 +250,8 @@ mod tests {
         let std_cmd = cmd.as_std();
 
         let args: Vec<_> = std_cmd.get_args().collect();
-        assert_eq!(args[2], "my-pool_123");
+        // Pool name is at index 6 (after: zfs, program, -t, limit, -m, limit)
+        assert_eq!(args[6], "my-pool_123");
     }
 
     #[test]

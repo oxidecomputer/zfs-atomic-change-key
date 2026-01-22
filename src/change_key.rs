@@ -95,61 +95,17 @@ impl std::fmt::Debug for EncryptionKey {
 }
 
 // =============================================================================
-// Lua Template Constants
+// Lua Template Constants (static sections loaded from files)
 // =============================================================================
 
-/// Lua script header with variable declarations (no properties version).
-const LUA_HEADER_NO_PROPS: &str = r#"-- Dynamically generated change-key script (no properties)
--- Parameters are embedded to avoid exposing key in process arguments
-
-local dataset = "{dataset}"
-local new_key = "{hex_key}"
-local SUCCESS = "{success_marker}"
-local ERROR = "{error_marker}"
-local err
-"#;
-
-/// Lua script header with variable declarations (with properties version).
-const LUA_HEADER_WITH_PROPS: &str = r#"
--- Dynamically generated change-key script with rollback support
--- Parameters are embedded to avoid exposing key in process arguments
-
-local dataset = "{dataset}"
-local new_key = "{hex_key}"
-local SUCCESS = "{success_marker}"
-local ERROR = "{error_marker}"
-local err
-"#;
-
 /// Lua code to verify dataset exists.
-const LUA_VERIFY_EXISTS: &str = r#"
--- Verify dataset exists
-if not zfs.exists(dataset) then
-    return {
-        [ERROR] = "Dataset does not exist: " .. dataset
-    }
-end
-"#;
+const LUA_VERIFY_EXISTS: &str = include_str!("lua/verify_exists.lua");
 
 /// Lua code to change the encryption key.
-const LUA_CHANGE_KEY: &str = r#"
--- Change the encryption key (format is "hex" for hex-encoded key)
-err = zfs.sync.change_key(dataset, new_key, "hex")
-if err ~= 0 then
-    return {
-        [ERROR] = "Failed to change key",
-        error_code = err
-    }
-end
-"#;
+const LUA_CHANGE_KEY: &str = include_str!("lua/change_key.lua");
 
 /// Lua code for successful return.
-const LUA_RETURN_SUCCESS: &str = r#"
-return {
-    [SUCCESS] = true,
-    dataset = dataset
-}
-"#;
+const LUA_RETURN_SUCCESS: &str = include_str!("lua/return_success.lua");
 
 // =============================================================================
 // Lua Generation Helpers
@@ -271,23 +227,24 @@ fn generate_change_key_lua(
     hex_key: &str,
     properties: &[UserProperty],
 ) -> String {
+    let dataset = dataset.as_str();
+    let success_marker = SUCCESS_MARKER;
+    let error_marker = ERROR_MARKER;
+
     // If no properties, generate a simpler script without rollback logic
     if properties.is_empty() {
-        let header = LUA_HEADER_NO_PROPS
-            .replace("{dataset}", dataset.as_str())
-            .replace("{hex_key}", hex_key)
-            .replace("{success_marker}", SUCCESS_MARKER)
-            .replace("{error_marker}", ERROR_MARKER);
+        return format!(
+            r#"-- Dynamically generated change-key script (no properties)
+-- Parameters are embedded to avoid exposing key in process arguments
 
-        return format!("{header}{LUA_VERIFY_EXISTS}{LUA_CHANGE_KEY}{LUA_RETURN_SUCCESS}");
+local dataset = "{dataset}"
+local new_key = "{hex_key}"
+local SUCCESS = "{success_marker}"
+local ERROR = "{error_marker}"
+local err
+{LUA_VERIFY_EXISTS}{LUA_CHANGE_KEY}{LUA_RETURN_SUCCESS}"#
+        );
     }
-
-    // Build header
-    let header = LUA_HEADER_WITH_PROPS
-        .replace("{dataset}", dataset.as_str())
-        .replace("{hex_key}", hex_key)
-        .replace("{success_marker}", SUCCESS_MARKER)
-        .replace("{error_marker}", ERROR_MARKER);
 
     // Build property handling sections
     let read_properties_code = build_read_properties_lua(properties);
@@ -295,7 +252,15 @@ fn generate_change_key_lua(
     let rollback_code = build_rollback_lua(properties);
 
     format!(
-        r#"{header}{LUA_VERIFY_EXISTS}
+        r#"-- Dynamically generated change-key script with rollback support
+-- Parameters are embedded to avoid exposing key in process arguments
+
+local dataset = "{dataset}"
+local new_key = "{hex_key}"
+local SUCCESS = "{success_marker}"
+local ERROR = "{error_marker}"
+local err
+{LUA_VERIFY_EXISTS}
 -- Phase 1: Read current property values for potential rollback
 local saved_props = {{}}
 {read_properties_code}

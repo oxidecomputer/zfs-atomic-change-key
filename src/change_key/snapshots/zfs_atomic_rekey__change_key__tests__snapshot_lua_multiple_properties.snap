@@ -1,5 +1,5 @@
 ---
-source: src/change_key.rs
+source: src/change_key/tests.rs
 expression: script
 ---
 -- Dynamically generated change-key script with rollback support

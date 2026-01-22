@@ -14,7 +14,7 @@ mod common;
 
 use common::{
     dataset_has_property, execute_channel_program, zfs_create_encrypted, zfs_load_key, zfs_mount,
-    zfs_unload_key, TestPool,
+    zfs_unload_key, TestPool, TEST_KEY_1, TEST_KEY_2,
 };
 use zfs_atomic_change_key::{Dataset, Key};
 
@@ -33,9 +33,9 @@ async fn test_sync_operations_commit_immediately() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/txg_test", pool.name())).unwrap();
-    let original_key = Key::hex([0x11; 32]);
-    let new_key = Key::hex([0x22; 32]);
+    let dataset = Dataset::new(&format!("{}/sync_commit_behavior", pool.name())).unwrap();
+    let original_key = Key::hex(TEST_KEY_1);
+    let new_key = Key::hex(TEST_KEY_2);
 
     zfs_create_encrypted(&dataset, &original_key).expect("Failed to create dataset");
 

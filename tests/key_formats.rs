@@ -27,7 +27,7 @@ mod common;
 
 use common::{
     zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_load_key_passphrase,
-    zfs_load_key_raw, zfs_unload_key, TestPool,
+    zfs_load_key_raw, zfs_unload_key, TestPool, TEST_KEY_1, TEST_KEY_CONTRAST,
 };
 use zfs_atomic_change_key::{Dataset, Key};
 
@@ -45,9 +45,9 @@ async fn test_change_key_to_raw_format() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/raw_key", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/hex_to_raw_format", pool.name())).unwrap();
 
-    let key1 = Key::hex([0xAA; 32]);
+    let key1 = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // --- Action ---
@@ -70,7 +70,7 @@ async fn test_change_key_to_raw_format() {
 
     // --- Verify: Old key fails ---
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    let old_key = Key::hex([0xAA; 32]);
+    let old_key = Key::hex(TEST_KEY_CONTRAST);
     assert!(
         zfs_load_key(&dataset, &old_key).is_err(),
         "Old hex key should not work"
@@ -101,9 +101,9 @@ async fn test_change_key_to_passphrase_format() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/passphrase_key", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/hex_to_passphrase_format", pool.name())).unwrap();
 
-    let key1 = Key::hex([0xAA; 32]);
+    let key1 = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // --- Action ---
@@ -126,7 +126,7 @@ async fn test_change_key_to_passphrase_format() {
 
     // --- Verify: Old key fails ---
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    let old_key = Key::hex([0xAA; 32]);
+    let old_key = Key::hex(TEST_KEY_CONTRAST);
     assert!(
         zfs_load_key(&dataset, &old_key).is_err(),
         "Old hex key should not work"
@@ -146,9 +146,9 @@ async fn test_passphrase_with_pbkdf2iters() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/pbkdf2iters", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/passphrase_custom_iterations", pool.name())).unwrap();
 
-    let key1 = Key::hex([0xAA; 32]);
+    let key1 = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // --- Action ---
@@ -176,7 +176,7 @@ async fn test_pbkdf2iters_requires_passphrase_format() {
 
     // === Scenario: Hex format with pbkdf2iters ===
     let result = dataset
-        .change_key(Key::hex([0xAA; 32]))
+        .change_key(Key::hex(TEST_KEY_CONTRAST))
         .pbkdf2iters(500_000)
         .execute()
         .await;
@@ -188,7 +188,7 @@ async fn test_pbkdf2iters_requires_passphrase_format() {
 
     // === Scenario: Raw format with pbkdf2iters ===
     let result = dataset
-        .change_key(Key::raw([0xAA; 32]))
+        .change_key(Key::raw(TEST_KEY_CONTRAST))
         .pbkdf2iters(500_000)
         .execute()
         .await;
@@ -218,9 +218,9 @@ async fn test_keylocation_change() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/keyloc", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/keylocation_file_path", pool.name())).unwrap();
 
-    let key1 = Key::hex([0xAA; 32]);
+    let key1 = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     let mut keyfile = NamedTempFile::new().expect("Failed to create temp file");
@@ -286,9 +286,9 @@ async fn test_key_format_cycle_hex_raw_passphrase() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/round_trip", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/format_cycle_hex_raw_pass", pool.name())).unwrap();
 
-    let key1 = Key::hex([0x11; 32]);
+    let key1 = Key::hex(TEST_KEY_1);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
     assert_eq!(zfs_get_property(&dataset, "keyformat").unwrap(), "hex");
 
@@ -334,9 +334,9 @@ async fn test_passphrase_with_special_characters() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/special_pass", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/passphrase_special_chars", pool.name())).unwrap();
 
-    let key1 = Key::hex([0xAA; 32]);
+    let key1 = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // --- Action ---
@@ -359,9 +359,9 @@ async fn test_passphrase_minimum_length() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/min_pass", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/passphrase_min_8_chars", pool.name())).unwrap();
 
-    let key1 = Key::hex([0xAA; 32]);
+    let key1 = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // --- Action ---
@@ -411,9 +411,9 @@ async fn test_passphrase_with_properties_fails() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/pass_props", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/passphrase_channel_program_limit", pool.name())).unwrap();
 
-    let key1 = Key::hex([0xAA; 32]);
+    let key1 = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // --- Action ---
@@ -432,7 +432,7 @@ async fn test_passphrase_with_properties_fails() {
 
     // --- Verify: Original key still works ---
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    let key1_for_load = Key::hex([0xAA; 32]);
+    let key1_for_load = Key::hex(TEST_KEY_CONTRAST);
     zfs_load_key(&dataset, &key1_for_load).expect("Original key should still work");
 }
 
@@ -446,9 +446,9 @@ async fn test_passphrase_maximum_length() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/max_pass", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/passphrase_max_512_chars", pool.name())).unwrap();
 
-    let key1 = Key::hex([0xAA; 32]);
+    let key1 = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     // --- Action ---
@@ -477,9 +477,9 @@ async fn test_keylocation_with_properties_is_ignored() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = Dataset::new(&format!("{}/keyloc_props", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/keylocation_ignored_with_props", pool.name())).unwrap();
 
-    let key1 = Key::hex([0xAA; 32]);
+    let key1 = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create encrypted dataset");
 
     let initial_loc = zfs_get_property(&dataset, "keylocation").expect("Failed to get keylocation");

@@ -14,7 +14,7 @@ mod common;
 
 use common::{
     execute_channel_program, zfs_create_encrypted, zfs_get_property_with_source, zfs_set_property,
-    TestPool,
+    TestPool, TEST_KEY_1, TEST_KEY_2, TEST_KEY_3, TEST_KEY_CONTRAST,
 };
 use zfs_atomic_change_key::{Dataset, Key};
 
@@ -34,9 +34,9 @@ async fn test_rollback_preserves_inherited_property() {
         .expect("Failed to create test pool");
 
     // --- Setup: Create parent with local property ---
-    let parent_name = format!("{}/parent", pool.name());
+    let parent_name = format!("{}/inherit_rollback_parent", pool.name());
     let parent = Dataset::new(&parent_name).unwrap();
-    let key1 = Key::hex([0x11; 32]);
+    let key1 = Key::hex(TEST_KEY_1);
     zfs_create_encrypted(&parent, &key1).expect("Failed to create parent dataset");
     zfs_set_property(&parent, "oxide:inherited_prop", "parent_value")
         .expect("Failed to set property on parent");
@@ -49,9 +49,9 @@ async fn test_rollback_preserves_inherited_property() {
     assert_eq!(parent_source, "local", "Parent property should be local");
 
     // --- Setup: Create child that inherits property ---
-    let child_name = format!("{}/parent/child", pool.name());
+    let child_name = format!("{}/inherit_rollback_parent/child", pool.name());
     let child = Dataset::new(&child_name).unwrap();
-    let child_key = Key::hex([0x22; 32]);
+    let child_key = Key::hex(TEST_KEY_2);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
 
     // --- Setup: Verify child property is inherited ---
@@ -141,15 +141,15 @@ async fn test_rollback_handles_all_property_sources_correctly() {
         .expect("Failed to create test pool");
 
     // --- Setup: Create parent with inheritable property ---
-    let parent_name = format!("{}/parent2", pool.name());
+    let parent_name = format!("{}/all_sources_parent", pool.name());
     let parent = Dataset::new(&parent_name).unwrap();
-    let parent_key = Key::hex([0xAA; 32]);
+    let parent_key = Key::hex(TEST_KEY_CONTRAST);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent");
     zfs_set_property(&parent, "oxide:from_parent", "inherited_value")
         .expect("Failed to set parent property");
 
     // --- Setup: Create child with mixed property sources ---
-    let child_name = format!("{}/parent2/child2", pool.name());
+    let child_name = format!("{}/all_sources_parent/child", pool.name());
     let child = Dataset::new(&child_name).unwrap();
     let child_key = Key::hex([0xBB; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child");
@@ -262,14 +262,14 @@ async fn test_channel_program_get_prop_returns_source() {
     // --- Setup: Create parent with inheritable property ---
     let parent_name = format!("{}/diag_parent", pool.name());
     let parent = Dataset::new(&parent_name).unwrap();
-    let parent_key = Key::hex([0x11; 32]);
+    let parent_key = Key::hex(TEST_KEY_1);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent");
     zfs_set_property(&parent, "oxide:test", "parent_set_this").expect("Failed to set property");
 
     // --- Setup: Create child with inherited + local properties ---
     let child_name = format!("{}/diag_parent/diag_child", pool.name());
     let child = Dataset::new(&child_name).unwrap();
-    let child_key = Key::hex([0x22; 32]);
+    let child_key = Key::hex(TEST_KEY_2);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child");
     zfs_set_property(&child, "oxide:local", "child_set_this").expect("Failed to set local prop");
 
@@ -430,7 +430,7 @@ async fn test_setting_inherited_value_makes_property_local() {
     // --- Setup: Create parent with inheritable property ---
     let parent_name = format!("{}/local_parent", pool.name());
     let parent = Dataset::new(&parent_name).unwrap();
-    let parent_key = Key::hex([0x33; 32]);
+    let parent_key = Key::hex(TEST_KEY_3);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent dataset");
     zfs_set_property(&parent, "oxide:same_value_test", "the_value")
         .expect("Failed to set property on parent");

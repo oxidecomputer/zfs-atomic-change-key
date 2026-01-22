@@ -84,13 +84,17 @@ proptest! {
     /// This verifies that property values containing various allowed characters
     /// (spaces, equals, colons, slashes) are correctly preserved through the
     /// channel program.
+    ///
+    /// Note: ZFS strips leading/trailing whitespace from property values, so we
+    /// generate values that start and end with non-whitespace characters.
     #[test]
     #[ignore]
     fn fuzz_key_rotation_with_random_property_values(
         key_bytes in prop::array::uniform32(any::<u8>()),
-        // Property values can contain alphanumeric, spaces, equals, colons, slashes, dots, dashes
-        value1 in "[a-zA-Z0-9 =:/.\\-]{1,50}",
-        value2 in "[a-zA-Z0-9 =:/.\\-]{1,50}",
+        // Property values: start/end with alphanumeric (ZFS strips leading/trailing whitespace)
+        // Middle can contain spaces, equals, colons, slashes, dots, dashes
+        value1 in "[a-zA-Z0-9][a-zA-Z0-9 =:/.\\-]{0,48}[a-zA-Z0-9]",
+        value2 in "[a-zA-Z0-9][a-zA-Z0-9 =:/.\\-]{0,48}[a-zA-Z0-9]",
     ) {
         let initial_key = EncryptionKey::from_bytes([0x00; 32]);
         let new_key = EncryptionKey::from_bytes(key_bytes);

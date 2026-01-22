@@ -58,4 +58,89 @@ async fn test_property_values_with_special_characters() {
     zfs_load_key(&dataset, &key2).expect("New key should work");
 }
 
-// Note: Atomicity test with many properties is in crash_simulation.rs
+/// Stress test with maximum inputs to verify channel program resource limits.
+///
+/// This test verifies the channel program can handle:
+/// - MAX_PROPERTIES (10,000) properties
+/// - Property names at maximum length (255 chars)
+/// - Property values at maximum length (8191 chars)
+///
+/// This exercises the worst-case memory usage (~90MB) to ensure we stay
+/// within the 100MB channel program limit.
+///
+/// Note: This test is slow (~30+ seconds) due to the large data volume.
+#[tokio::test]
+#[ignore]
+async fn test_max_properties_max_sizes() {
+    use zfs_atomic_change_key::{MAX_PROPERTIES, MAX_PROPERTY_NAME_LEN, MAX_PROPERTY_VALUE_LEN};
+
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/max_stress", pool.name())).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0x11; 32]);
+    let key2 = EncryptionKey::from_bytes([0x22; 32]);
+
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Generate MAX_PROPERTIES properties with max-size names and values
+    // Property name format: "ns:{index}_{padding}" to reach 255 chars
+    // Property value: 8191 'x' characters
+    let max_value = "x".repeat(MAX_PROPERTY_VALUE_LEN);
+
+    let properties: Vec<(String, String)> = (0..MAX_PROPERTIES)
+        .map(|i| {
+            // "test:" = 5 chars, index can be up to 5 chars, need padding to reach 255
+            let prefix = format!("test:{}", i);
+            let padding_len = MAX_PROPERTY_NAME_LEN - prefix.len();
+            let name = format!("{}{}", prefix, "p".repeat(padding_len));
+            assert_eq!(name.len(), MAX_PROPERTY_NAME_LEN, "Name should be max length");
+            (name, max_value.clone())
+        })
+        .collect();
+
+    assert_eq!(properties.len(), MAX_PROPERTIES);
+
+    // Convert to references for with_properties
+    let prop_refs: Vec<(&str, &str)> = properties
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+
+    println!(
+        "Testing with {} properties, each with {}-char name and {}-char value",
+        MAX_PROPERTIES, MAX_PROPERTY_NAME_LEN, MAX_PROPERTY_VALUE_LEN
+    );
+    println!(
+        "Total data size: ~{}MB",
+        (MAX_PROPERTIES * (MAX_PROPERTY_NAME_LEN + MAX_PROPERTY_VALUE_LEN)) / (1024 * 1024)
+    );
+
+    // This should succeed without hitting resource limits
+    let result = with_properties(&dataset, &key2, prop_refs).await;
+
+    match &result {
+        Ok(()) => println!("Success!"),
+        Err(e) => println!("Error: {}", e),
+    }
+
+    result.expect("Max-size operation should succeed within resource limits");
+
+    // Spot-check a few properties to verify they were set correctly
+    for i in [0, MAX_PROPERTIES / 2, MAX_PROPERTIES - 1] {
+        let (name, _) = &properties[i];
+        let actual = zfs_get_property(&dataset, name)
+            .expect(&format!("Failed to get property {}", i));
+        assert_eq!(
+            actual.len(),
+            MAX_PROPERTY_VALUE_LEN,
+            "Property {} value should be max length",
+            i
+        );
+    }
+
+    // Verify key was changed
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+    zfs_load_key(&dataset, &key2).expect("New key should work");
+}

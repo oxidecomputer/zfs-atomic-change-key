@@ -36,4 +36,13 @@ pub enum ValidationError {
 
     #[error("too many properties ({count}), maximum is {max}")]
     TooManyProperties { count: usize, max: usize },
+
+    #[error("pbkdf2iters can only be set with passphrase key format")]
+    Pbkdf2ItersRequiresPassphrase,
+
+    #[error("passphrase must be 8-512 bytes, got {len} bytes")]
+    PassphraseLengthInvalid { len: usize },
+
+    #[error("invalid keylocation '{value}': must be 'prompt', 'file://...', or 'https://...'")]
+    InvalidKeylocation { value: String },
 }

@@ -11,7 +11,7 @@
 //! - Lua script generation produces safe output for all valid inputs
 
 use proptest::prelude::*;
-use zfs_atomic_change_key::{DatasetName, EncryptionKey, PropertyName, PropertyValue};
+use zfs_atomic_change_key::{DatasetName, KeyMaterial, PropertyName, PropertyValue};
 
 // ============================================================================
 // Dataset Name Fuzzing
@@ -340,63 +340,16 @@ fn test_special_zfs_characters() {
 }
 
 // ============================================================================
-// EncryptionKey Fuzzing
+// KeyMaterial Tests
 // ============================================================================
+// Note: The old hex string parsing tests were removed because KeyMaterial::hex
+// now takes [u8; 32] directly instead of parsing hex strings.
 
 proptest! {
-    /// EncryptionKey::from_hex never panics on arbitrary hex-like input.
+    /// Keys from random bytes can be created successfully.
     #[test]
-    fn encryption_key_from_hex_never_panics(s in "\\PC*") {
-        let _ = EncryptionKey::from_hex(&s);
+    fn key_bytes_create(bytes in prop::array::uniform32(any::<u8>())) {
+        let key = KeyMaterial::hex(bytes);
+        prop_assert_eq!(key.expose_secret(), &bytes);
     }
-
-    /// Valid 64-character hex strings should always succeed.
-    #[test]
-    fn valid_hex_key_roundtrips(s in "[0-9a-fA-F]{64}") {
-        let key = EncryptionKey::from_hex(&s).expect("valid hex should parse");
-        let hex_out = key.expose_secret_hex();
-        // Output is lowercase hex
-        prop_assert_eq!(hex_out.to_lowercase(), s.to_lowercase());
-    }
-
-    /// Keys from random bytes should round-trip through hex encoding.
-    #[test]
-    fn key_bytes_roundtrip(bytes in prop::array::uniform32(any::<u8>())) {
-        let key = EncryptionKey::from_bytes(bytes);
-        let hex = key.expose_secret_hex();
-        let key2 = EncryptionKey::from_hex(&hex).expect("own hex should parse");
-        prop_assert_eq!(key.expose_secret(), key2.expose_secret());
-    }
-}
-
-#[test]
-fn test_encryption_key_wrong_lengths() {
-    // Too short
-    assert!(EncryptionKey::from_hex(&"a".repeat(62)).is_err());
-    assert!(EncryptionKey::from_hex(&"a".repeat(32)).is_err());
-    assert!(EncryptionKey::from_hex("").is_err());
-
-    // Too long
-    assert!(EncryptionKey::from_hex(&"a".repeat(66)).is_err());
-    assert!(EncryptionKey::from_hex(&"a".repeat(128)).is_err());
-
-    // Odd length
-    assert!(EncryptionKey::from_hex(&"a".repeat(63)).is_err());
-    assert!(EncryptionKey::from_hex(&"a".repeat(65)).is_err());
-}
-
-#[test]
-fn test_encryption_key_invalid_chars() {
-    // Invalid hex characters at various positions
-    let mut bad = "a".repeat(64);
-    bad.replace_range(0..1, "g");
-    assert!(EncryptionKey::from_hex(&bad).is_err());
-
-    let mut bad = "a".repeat(64);
-    bad.replace_range(32..33, "z");
-    assert!(EncryptionKey::from_hex(&bad).is_err());
-
-    let mut bad = "a".repeat(64);
-    bad.replace_range(63..64, "!");
-    assert!(EncryptionKey::from_hex(&bad).is_err());
 }

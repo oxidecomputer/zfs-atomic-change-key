@@ -26,72 +26,323 @@
 
 use crate::channel_program::{parse_channel_program_output, ERROR_MARKER, SUCCESS_MARKER};
 use crate::error::{ChangeKeyError, ValidationError, MAX_PROPERTIES};
-use crate::execute::{execute_with_stdin, zfs_change_key_command, zfs_program_command};
+use crate::execute::{
+    execute_with_stdin, format_key_for_stdin, zfs_change_key_command, zfs_program_command,
+};
 use crate::validate::DatasetName;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-/// A 256-bit encryption key.
+// =============================================================================
+// Key Format Types
+// =============================================================================
+
+/// The format of encryption key material.
 ///
-/// This type ensures the key material is securely zeroed when dropped,
-/// using the `zeroize` crate with volatile writes and memory barriers.
+/// ZFS supports three key formats that determine how key material is
+/// interpreted when loading or changing encryption keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyFormat {
+    /// Hexadecimal encoding: 64 hex characters representing 32 bytes.
+    Hex,
+    /// Raw binary: exactly 32 bytes of key material.
+    Raw,
+    /// Passphrase: 8-512 byte string processed through PBKDF2.
+    Passphrase,
+}
+
+impl KeyFormat {
+    /// Return the ZFS property value for this key format.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Hex => "hex",
+            Self::Raw => "raw",
+            Self::Passphrase => "passphrase",
+        }
+    }
+}
+
+impl std::fmt::Display for KeyFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+// =============================================================================
+// Key Material
+// =============================================================================
+
+/// Key material with automatic secure zeroing on drop.
+///
+/// Uses the `zeroize` crate for all variants to ensure key material
+/// is securely cleared from memory using volatile writes and memory barriers.
 ///
 /// Note: `Clone` is intentionally not derived to prevent accidental
-/// key duplication. If you need to duplicate a key (rare), use:
-/// `EncryptionKey::from_bytes(*original.expose_secret())`
+/// key duplication. If you need to duplicate a key (rare), explicitly
+/// extract and re-wrap the key material.
 #[derive(Zeroize, ZeroizeOnDrop)]
-pub struct EncryptionKey([u8; 32]);
+pub enum KeyMaterial {
+    /// 32 raw bytes (keyformat=raw).
+    Raw([u8; 32]),
+    /// 32 bytes stored internally, encoded as 64 hex chars (keyformat=hex).
+    Hex([u8; 32]),
+    /// 8-512 byte passphrase (keyformat=passphrase, PBKDF2 processed).
+    /// Note: zeroize crate supports String natively.
+    Passphrase(String),
+}
 
-impl EncryptionKey {
-    /// Create an encryption key from raw bytes.
+impl KeyMaterial {
+    /// Create hex-format key material from 32 bytes.
     ///
-    /// Use this when you have key material from a secure source like a KMS or
-    /// key derivation function. For keys stored as hex strings, use [`from_hex`]
-    /// instead.
-    ///
-    /// [`from_hex`]: Self::from_hex
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(bytes)
+    /// The bytes will be hex-encoded when passed to ZFS.
+    pub fn hex(bytes: [u8; 32]) -> Self {
+        Self::Hex(bytes)
     }
 
-    /// Create an encryption key from a hex string.
+    /// Create raw-format key material from 32 bytes.
     ///
-    /// The string must be exactly 64 hex characters (32 bytes).
-    pub fn from_hex(hex_str: &str) -> Result<Self, hex::FromHexError> {
-        let bytes = hex::decode(hex_str)?;
-        let arr: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| hex::FromHexError::InvalidStringLength)?;
-        Ok(Self(arr))
+    /// The bytes will be passed directly to ZFS without encoding.
+    pub fn raw(bytes: [u8; 32]) -> Self {
+        Self::Raw(bytes)
     }
 
-    /// Expose the key as a hex string.
+    /// Create passphrase key material.
     ///
-    /// # Security
-    ///
-    /// This method exposes the secret key material. The returned `String`
-    /// should be zeroized after use to prevent key material from lingering
-    /// in memory.
-    pub fn expose_secret_hex(&self) -> String {
-        hex::encode(self.0)
+    /// The passphrase must be 8-512 bytes. ZFS processes it through PBKDF2
+    /// with the dataset's configured iteration count.
+    pub fn passphrase(s: impl Into<String>) -> Result<Self, ValidationError> {
+        let s = s.into();
+        if s.len() < 8 || s.len() > 512 {
+            return Err(ValidationError::PassphraseLengthInvalid { len: s.len() });
+        }
+        Ok(Self::Passphrase(s))
     }
 
-    /// Expose the raw bytes of the key.
+    /// Return the ZFS keyformat for this key material.
+    pub fn format(&self) -> KeyFormat {
+        match self {
+            Self::Raw(_) => KeyFormat::Raw,
+            Self::Hex(_) => KeyFormat::Hex,
+            Self::Passphrase(_) => KeyFormat::Passphrase,
+        }
+    }
+
+    /// Expose the raw bytes of the key (for Raw and Hex variants).
     ///
     /// # Security
     ///
     /// This method exposes the secret key material directly.
+    ///
+    /// # Panics
+    ///
+    /// Panics if called on a Passphrase variant.
     pub fn expose_secret(&self) -> &[u8; 32] {
-        &self.0
+        match self {
+            Self::Raw(bytes) | Self::Hex(bytes) => bytes,
+            Self::Passphrase(_) => panic!("expose_secret() not available for Passphrase"),
+        }
+    }
+
+    /// Encode key material as a Lua string literal (without quotes).
+    ///
+    /// # Security
+    ///
+    /// The returned string contains key material and MUST be zeroized after use.
+    fn to_lua_string(&self) -> String {
+        match self {
+            Self::Hex(bytes) => {
+                // 64 hex characters, safe for Lua strings
+                hex::encode(bytes)
+            }
+            Self::Raw(bytes) => {
+                // Encode as Lua hex escapes: \xAA\xBB\xCC...
+                // This ensures binary data is safely embedded in Lua strings
+                bytes.iter().map(|b| format!("\\x{:02x}", b)).collect()
+            }
+            Self::Passphrase(s) => {
+                // Escape special Lua characters
+                escape_lua_string(s)
+            }
+        }
     }
 }
 
-impl std::fmt::Debug for EncryptionKey {
+impl std::fmt::Debug for KeyMaterial {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Never print the actual key
-        f.debug_struct("EncryptionKey")
-            .field("value", &"[REDACTED]")
+        // Never print actual key material
+        match self {
+            Self::Raw(_) => f.write_str("KeyMaterial::Raw([REDACTED])"),
+            Self::Hex(_) => f.write_str("KeyMaterial::Hex([REDACTED])"),
+            Self::Passphrase(_) => f.write_str("KeyMaterial::Passphrase([REDACTED])"),
+        }
+    }
+}
+
+/// Escape a string for safe embedding in a Lua double-quoted string.
+fn escape_lua_string(s: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => result.push_str("\\\\"),
+            '"' => result.push_str("\\\""),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            '\0' => result.push_str("\\0"),
+            c if c.is_control() => {
+                // Escape other control chars as \xNN
+                for byte in c.to_string().bytes() {
+                    result.push_str(&format!("\\x{:02x}", byte));
+                }
+            }
+            c => result.push(c),
+        }
+    }
+    result
+}
+
+// =============================================================================
+// Change Key Options
+// =============================================================================
+
+/// Options for a ZFS change-key operation.
+///
+/// Use [`ChangeKeyOptions::new`] to create options with the new key material,
+/// then chain builder methods to configure additional options.
+///
+/// # Example
+///
+/// ```
+/// use zfs_atomic_change_key::{KeyMaterial, ChangeKeyOptions};
+///
+/// // Simple key change
+/// let key = KeyMaterial::hex([0xAA; 32]);
+/// let options = ChangeKeyOptions::new(key).build().unwrap();
+///
+/// // Passphrase with custom PBKDF2 iterations
+/// let key = KeyMaterial::passphrase("my-secure-passphrase").unwrap();
+/// let options = ChangeKeyOptions::new(key)
+///     .pbkdf2iters(500_000)
+///     .build()
+///     .unwrap();
+/// ```
+pub struct ChangeKeyOptions {
+    key: KeyMaterial,
+    keylocation: Option<String>,
+    pbkdf2iters: Option<u32>,
+    load_key_first: bool,
+}
+
+impl ChangeKeyOptions {
+    /// Create options for changing to a new encryption key.
+    pub fn new(key: KeyMaterial) -> ChangeKeyOptionsBuilder {
+        ChangeKeyOptionsBuilder {
+            key,
+            keylocation: None,
+            pbkdf2iters: None,
+            load_key_first: false,
+        }
+    }
+
+    /// Get the key material.
+    pub fn key(&self) -> &KeyMaterial {
+        &self.key
+    }
+
+    /// Get the keylocation setting, if specified.
+    pub fn keylocation(&self) -> Option<&str> {
+        self.keylocation.as_deref()
+    }
+
+    /// Get the PBKDF2 iteration count, if specified.
+    pub fn pbkdf2iters(&self) -> Option<u32> {
+        self.pbkdf2iters
+    }
+
+    /// Whether to load the key before changing (-l flag).
+    pub fn load_key_first(&self) -> bool {
+        self.load_key_first
+    }
+}
+
+impl std::fmt::Debug for ChangeKeyOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChangeKeyOptions")
+            .field("key", &self.key)
+            .field("keylocation", &self.keylocation)
+            .field("pbkdf2iters", &self.pbkdf2iters)
+            .field("load_key_first", &self.load_key_first)
             .finish()
     }
+}
+
+/// Builder for [`ChangeKeyOptions`].
+pub struct ChangeKeyOptionsBuilder {
+    key: KeyMaterial,
+    keylocation: Option<String>,
+    pbkdf2iters: Option<u32>,
+    load_key_first: bool,
+}
+
+impl ChangeKeyOptionsBuilder {
+    /// Set the key location (e.g., "prompt", "file:///path/to/key", "https://...").
+    ///
+    /// Valid values:
+    /// - `"prompt"` - prompt for key on stdin
+    /// - `"file:///path/to/keyfile"` - read key from file
+    /// - `"https://..."` - fetch key from URL
+    pub fn keylocation(mut self, loc: impl Into<String>) -> Self {
+        self.keylocation = Some(loc.into());
+        self
+    }
+
+    /// Set the PBKDF2 iteration count for passphrase keys.
+    ///
+    /// Only valid when using `KeyMaterial::Passphrase`. The default is 350,000.
+    /// Higher values increase security but slow down key derivation.
+    pub fn pbkdf2iters(mut self, iters: u32) -> Self {
+        self.pbkdf2iters = Some(iters);
+        self
+    }
+
+    /// Load the encryption key before changing (-l flag).
+    ///
+    /// Use this when the key is not currently loaded and the dataset has
+    /// a keylocation that can provide the old key (e.g., file://).
+    pub fn load_key_first(mut self) -> Self {
+        self.load_key_first = true;
+        self
+    }
+
+    /// Build the options, validating all settings.
+    pub fn build(self) -> Result<ChangeKeyOptions, ValidationError> {
+        // Validate keylocation format if specified
+        if let Some(ref loc) = self.keylocation {
+            if !is_valid_keylocation(loc) {
+                return Err(ValidationError::InvalidKeylocation {
+                    value: loc.clone(),
+                });
+            }
+        }
+
+        // Validate pbkdf2iters is only used with passphrase
+        if self.pbkdf2iters.is_some() {
+            if !matches!(self.key, KeyMaterial::Passphrase(_)) {
+                return Err(ValidationError::Pbkdf2ItersRequiresPassphrase);
+            }
+        }
+
+        Ok(ChangeKeyOptions {
+            key: self.key,
+            keylocation: self.keylocation,
+            pbkdf2iters: self.pbkdf2iters,
+            load_key_first: self.load_key_first,
+        })
+    }
+}
+
+/// Validate that a keylocation value is valid.
+fn is_valid_keylocation(loc: &str) -> bool {
+    loc == "prompt" || loc.starts_with("file://") || loc.starts_with("https://")
 }
 
 // =============================================================================
@@ -148,7 +399,7 @@ fn properties_to_lua_table(properties: &[ValidatedProperty]) -> String {
 /// path for key-only changes (no properties).
 fn generate_change_key_lua(
     dataset: &DatasetName,
-    hex_key: &str,
+    key: &KeyMaterial,
     properties: &[ValidatedProperty],
 ) -> String {
     assert!(
@@ -156,15 +407,24 @@ fn generate_change_key_lua(
         "Use direct zfs change-key path for key-only changes"
     );
 
+    // Get the Lua string representation of the key
+    let key_lua = key.to_lua_string();
+    let keyformat = key.format().as_str();
+
     format!(
         include_str!("lua/change_key_with_props.lua"),
         dataset = dataset.as_str(),
-        hex_key = hex_key,
+        new_key = key_lua,
+        keyformat = keyformat,
         success_marker = SUCCESS_MARKER,
         error_marker = ERROR_MARKER,
         properties_lua = properties_to_lua_table(properties),
     )
 }
+
+// =============================================================================
+// Public API
+// =============================================================================
 
 /// Atomically change the encryption key and set user properties.
 ///
@@ -200,7 +460,7 @@ fn generate_change_key_lua(
 /// # Arguments
 ///
 /// * `dataset` - A validated dataset name
-/// * `new_key` - The new 256-bit encryption key
+/// * `options` - Key change options (key material, keylocation, pbkdf2iters, etc.)
 /// * `properties` - Iterator of `(name, value)` tuples for properties to set.
 ///   Names must be static strings in `namespace:property` format.
 ///   Values can be any string type.
@@ -225,15 +485,14 @@ fn generate_change_key_lua(
 /// # Example
 ///
 /// ```no_run
-/// use zfs_atomic_change_key::{DatasetName, EncryptionKey};
+/// use zfs_atomic_change_key::{DatasetName, KeyMaterial, ChangeKeyOptions};
 ///
 /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-/// let key = EncryptionKey::from_hex(
-///     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-/// )?;
+/// let key = KeyMaterial::hex([0x01; 32]);
+/// let options = ChangeKeyOptions::new_key(key).build()?;
 /// let dataset = DatasetName::new("tank/encrypted")?;
 ///
-/// zfs_atomic_change_key::with_properties(&dataset, &key, [
+/// zfs_atomic_change_key::with_properties(&dataset, &options, [
 ///     ("oxide:epoch", "2"),
 ///     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
 /// ]).await?;
@@ -242,7 +501,7 @@ fn generate_change_key_lua(
 /// ```
 pub async fn with_properties<I, K, V>(
     dataset: &DatasetName,
-    new_key: &EncryptionKey,
+    options: &ChangeKeyOptions,
     properties: I,
 ) -> Result<(), ChangeKeyError>
 where
@@ -287,11 +546,11 @@ where
 
     // If no properties, use direct `zfs change-key` (simpler, no channel program overhead)
     if properties.is_empty() {
-        return change_key_direct(dataset, new_key).await;
+        return change_key_direct(dataset, options).await;
     }
 
     // With properties, use channel program for atomic key+properties update
-    change_key_with_channel_program(dataset, new_key, &properties).await
+    change_key_with_channel_program(dataset, options, &properties).await
 }
 
 /// Change encryption key directly via `zfs change-key` command.
@@ -300,19 +559,15 @@ where
 /// The key is piped via stdin to avoid exposure in process arguments.
 async fn change_key_direct(
     dataset: &DatasetName,
-    new_key: &EncryptionKey,
+    options: &ChangeKeyOptions,
 ) -> Result<(), ChangeKeyError> {
-    let mut hex_key = new_key.expose_secret_hex();
+    // Format the key for stdin
+    let mut stdin_data = format_key_for_stdin(options.key());
 
-    // zfs change-key expects the key followed by a newline
-    let mut stdin_data = hex_key.clone();
-    stdin_data.push('\n');
+    let mut cmd = zfs_change_key_command(dataset.as_str(), options);
+    let result = execute_with_stdin(&mut cmd, &stdin_data).await;
 
-    let mut cmd = zfs_change_key_command(dataset.as_str());
-    let result = execute_with_stdin(&mut cmd, stdin_data.as_bytes()).await;
-
-    // Zeroize key material immediately
-    hex_key.zeroize();
+    // Zeroize stdin data immediately after use
     stdin_data.zeroize();
 
     result.map_err(|e| ChangeKeyError::execution(dataset.as_str(), e))?;
@@ -324,13 +579,14 @@ async fn change_key_direct(
 /// This path is used when properties need to be updated atomically with the key change.
 async fn change_key_with_channel_program(
     dataset: &DatasetName,
-    new_key: &EncryptionKey,
+    options: &ChangeKeyOptions,
     properties: &[ValidatedProperty],
 ) -> Result<(), ChangeKeyError> {
+    let key = options.key();
     let pool = dataset.pool();
 
     // Generate the Lua script with embedded key
-    let mut lua_script = generate_change_key_lua(dataset, &new_key.expose_secret_hex(), properties);
+    let mut lua_script = generate_change_key_lua(dataset, key, properties);
 
     // Execute the channel program
     let mut cmd = zfs_program_command(pool.as_str());
@@ -395,7 +651,8 @@ pub mod test_helpers {
         format!(
             include_str!("lua/change_key_with_props.lua"),
             dataset = dataset,
-            hex_key = hex_key,
+            new_key = hex_key,
+            keyformat = "hex",
             success_marker = SUCCESS_MARKER,
             error_marker = ERROR_MARKER,
             properties_lua = props_lua,

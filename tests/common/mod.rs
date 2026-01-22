@@ -11,7 +11,7 @@ use std::error::Error;
 use std::process::Command;
 
 use tempfile::TempDir;
-use zfs_atomic_change_key::{DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 
 /// Integration test harness that creates a temporary ZFS pool.
 ///
@@ -97,9 +97,13 @@ impl Drop for TestPool {
 }
 
 /// Create an encrypted dataset manually via zfs command.
-pub fn zfs_create_encrypted(dataset: &DatasetName, key: &EncryptionKey) -> Result<(), String> {
+///
+/// Creates the dataset with keyformat=hex.
+pub fn zfs_create_encrypted(dataset: &DatasetName, key: &KeyMaterial) -> Result<(), String> {
     use std::io::Write;
     use std::process::Stdio;
+
+    let keyformat = key.format().as_str();
 
     let mut child = Command::new("pfexec")
         .args([
@@ -108,7 +112,7 @@ pub fn zfs_create_encrypted(dataset: &DatasetName, key: &EncryptionKey) -> Resul
             "-o",
             "encryption=aes-256-gcm",
             "-o",
-            "keyformat=hex",
+            &format!("keyformat={}", keyformat),
             "-o",
             "keylocation=prompt",
             dataset.as_str(),
@@ -120,8 +124,10 @@ pub fn zfs_create_encrypted(dataset: &DatasetName, key: &EncryptionKey) -> Resul
         .map_err(|e| format!("Failed to spawn zfs create: {}", e))?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        let hex_key = hex::encode(key.expose_secret());
-        writeln!(stdin, "{}", hex_key).map_err(|e| format!("Failed to write key: {}", e))?;
+        let stdin_data = format_key_for_stdin(key);
+        stdin
+            .write_all(&stdin_data)
+            .map_err(|e| format!("Failed to write key: {}", e))?;
     }
 
     let output = child
@@ -135,6 +141,26 @@ pub fn zfs_create_encrypted(dataset: &DatasetName, key: &EncryptionKey) -> Resul
         ));
     }
     Ok(())
+}
+
+/// Format key material for stdin to ZFS commands.
+fn format_key_for_stdin(key: &KeyMaterial) -> Vec<u8> {
+    match key {
+        KeyMaterial::Hex(bytes) => {
+            let mut s = hex::encode(bytes);
+            s.push('\n');
+            s.into_bytes()
+        }
+        KeyMaterial::Raw(bytes) => {
+            // Raw: 32 bytes, no newline
+            bytes.to_vec()
+        }
+        KeyMaterial::Passphrase(s) => {
+            let mut data = s.as_bytes().to_vec();
+            data.push(b'\n');
+            data
+        }
+    }
 }
 
 /// Helper to get a user property value from a dataset.
@@ -222,11 +248,11 @@ pub fn zfs_unload_key(dataset: &DatasetName) -> Result<(), String> {
     Ok(())
 }
 
-/// Helper to load an encryption key for a dataset.
+/// Helper to load an encryption key for a dataset (hex format).
 ///
 /// Returns `Ok(())` if the key was successfully loaded, `Err` if the key was wrong
 /// or the operation failed.
-pub fn zfs_load_key(dataset: &DatasetName, key: &EncryptionKey) -> Result<(), String> {
+pub fn zfs_load_key(dataset: &DatasetName, key: &KeyMaterial) -> Result<(), String> {
     use std::io::Write;
     use std::process::Stdio;
 
@@ -238,12 +264,80 @@ pub fn zfs_load_key(dataset: &DatasetName, key: &EncryptionKey) -> Result<(), St
         .spawn()
         .map_err(|e| format!("Failed to spawn 'zfs load-key': {}", e))?;
 
-    // Write the hex-encoded key to stdin
+    // Write the key to stdin
     if let Some(mut stdin) = child.stdin.take() {
-        let hex_key = hex::encode(key.expose_secret());
+        let stdin_data = format_key_for_stdin(key);
         stdin
-            .write_all(hex_key.as_bytes())
+            .write_all(&stdin_data)
             .map_err(|e| format!("Failed to write key to stdin: {}", e))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed to wait for 'zfs load-key': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "'zfs load-key {}' failed: {}",
+            dataset.as_str(),
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Helper to load key using raw bytes (for raw keyformat testing).
+pub fn zfs_load_key_raw(dataset: &DatasetName, key: &[u8; 32]) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new("pfexec")
+        .args(["zfs", "load-key", "-L", "prompt", dataset.as_str()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn 'zfs load-key': {}", e))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(key)
+            .map_err(|e| format!("Failed to write key to stdin: {}", e))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed to wait for 'zfs load-key': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "'zfs load-key {}' failed: {}",
+            dataset.as_str(),
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Helper to load key using passphrase.
+pub fn zfs_load_key_passphrase(dataset: &DatasetName, passphrase: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new("pfexec")
+        .args(["zfs", "load-key", "-L", "prompt", dataset.as_str()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn 'zfs load-key': {}", e))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(passphrase.as_bytes())
+            .map_err(|e| format!("Failed to write passphrase to stdin: {}", e))?;
         stdin
             .write_all(b"\n")
             .map_err(|e| format!("Failed to write newline to stdin: {}", e))?;

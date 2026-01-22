@@ -14,20 +14,20 @@
 //!   (like `oxide:epoch`) in a single transaction via ZFS channel programs.
 //! - **Secure key handling**: Keys are never exposed in process argument lists;
 //!   they're embedded in Lua scripts piped via stdin.
+//! - **Multiple key formats**: Support for hex, raw, and passphrase key formats.
 //!
 //! # Example
 //!
 //! ```no_run
-//! use zfs_atomic_change_key::{DatasetName, EncryptionKey};
+//! use zfs_atomic_change_key::{DatasetName, KeyMaterial, ChangeKeyOptions};
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let dataset = DatasetName::new("tank/secure-data")?;
-//! let new_key = EncryptionKey::from_hex(
-//!     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-//! )?;
+//! let new_key = KeyMaterial::hex([0x01; 32]);
+//! let options = ChangeKeyOptions::new_key(new_key).build()?;
 //!
 //! // Rotate the key atomically with property updates
-//! zfs_atomic_change_key::with_properties(&dataset, &new_key, [
+//! zfs_atomic_change_key::with_properties(&dataset, &options, [
 //!     ("oxide:epoch", "2"),
 //!     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
 //! ]).await?;
@@ -40,7 +40,7 @@
 //! Keys are handled securely:
 //! - Never passed as command-line arguments (which would be visible in `ps`)
 //! - Embedded in dynamically-generated Lua scripts piped to `zfs program` via stdin
-//! - Zeroed on drop via the [`EncryptionKey`] type
+//! - Zeroed on drop via the [`KeyMaterial`] type
 //!
 //! # Requirements
 //!
@@ -53,11 +53,13 @@ pub mod error;
 mod execute;
 mod validate;
 
-pub use change_key::{with_properties, EncryptionKey};
+pub use change_key::{
+    with_properties, ChangeKeyOptions, ChangeKeyOptionsBuilder, KeyFormat, KeyMaterial,
+};
 pub use error::{
     ChangeKeyError, CommandFailureInfo, ExecutionError, InvalidDatasetName, InvalidPropertyName,
-    InvalidPropertyValue, MAX_DATASET_NAME_LEN, MAX_PROPERTIES, MAX_PROPERTY_NAME_LEN,
-    MAX_PROPERTY_VALUE_LEN,
+    InvalidPropertyValue, ValidationError, MAX_DATASET_NAME_LEN, MAX_PROPERTIES,
+    MAX_PROPERTY_NAME_LEN, MAX_PROPERTY_VALUE_LEN,
 };
 pub use validate::{DatasetName, PropertyName, PropertyValue};
 

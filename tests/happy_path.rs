@@ -12,7 +12,7 @@ use common::{
     dataset_has_property, zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_mount,
     zfs_set_property, zfs_unload_key, TestPool,
 };
-use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{with_properties, ChangeKeyOptions, DatasetName, KeyMaterial};
 
 /// Test key-only change (no properties) using the direct `zfs change-key` path.
 ///
@@ -25,15 +25,18 @@ async fn test_change_key_only_no_properties() {
         .await
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/key_only", pool.name())).unwrap();
-    let key1 = EncryptionKey::from_bytes([0x11; 32]);
-    let key2 = EncryptionKey::from_bytes([0x22; 32]);
+    let key1 = KeyMaterial::hex([0x11; 32]);
+    let key2 = KeyMaterial::hex([0x22; 32]);
 
     // Create dataset with initial key
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Change key WITHOUT any properties (uses direct zfs change-key path)
     let no_props: [(&str, &str); 0] = [];
-    with_properties(&dataset, &key2, no_props)
+    let options = ChangeKeyOptions::new(KeyMaterial::hex([0x22; 32]))
+        .build()
+        .unwrap();
+    with_properties(&dataset, &options, no_props)
         .await
         .expect("Failed to change key");
 
@@ -64,16 +67,19 @@ async fn test_with_properties() {
         .await
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/change_key", pool.name())).unwrap();
-    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
-    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+    let key1 = KeyMaterial::hex([0xAA; 32]);
+    let key2 = KeyMaterial::hex([0xBB; 32]);
 
     // Create dataset with initial key using zfs command
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Change key with new properties
+    let options = ChangeKeyOptions::new(KeyMaterial::hex([0xBB; 32]))
+        .build()
+        .unwrap();
     with_properties(
         &dataset,
-        &key2,
+        &options,
         [
             ("myapp:key_version", "2"),
             ("myapp:rotated_at", "2024-02-01"),
@@ -125,17 +131,20 @@ async fn test_consecutive_key_rotations() {
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/consecutive", pool.name())).unwrap();
 
-    let key1 = EncryptionKey::from_bytes([0x11; 32]);
-    let key2 = EncryptionKey::from_bytes([0x22; 32]);
-    let key3 = EncryptionKey::from_bytes([0x33; 32]);
+    let key1 = KeyMaterial::hex([0x11; 32]);
+    let key2 = KeyMaterial::hex([0x22; 32]);
+    let key3 = KeyMaterial::hex([0x33; 32]);
 
     // Create dataset with initial key
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // === First rotation ===
+    let options = ChangeKeyOptions::new(KeyMaterial::hex([0x22; 32]))
+        .build()
+        .unwrap();
     with_properties(
         &dataset,
-        &key2,
+        &options,
         [
             ("oxide:epoch", "1"),
             ("oxide:rotated_by", "test_rotation_1"),
@@ -160,9 +169,12 @@ async fn test_consecutive_key_rotations() {
     zfs_mount(&dataset).expect("Failed to mount");
 
     // === Second rotation ===
+    let options = ChangeKeyOptions::new(KeyMaterial::hex([0x33; 32]))
+        .build()
+        .unwrap();
     with_properties(
         &dataset,
-        &key3,
+        &options,
         [
             ("oxide:epoch", "2"),                    // Update existing
             ("oxide:rotated_by", "test_rotation_2"), // Update existing
@@ -207,8 +219,8 @@ async fn test_change_key_with_same_property_value() {
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/same_value", pool.name())).unwrap();
 
-    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
-    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+    let key1 = KeyMaterial::hex([0xAA; 32]);
+    let key2 = KeyMaterial::hex([0xBB; 32]);
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
@@ -216,7 +228,10 @@ async fn test_change_key_with_same_property_value() {
     zfs_set_property(&dataset, "oxide:epoch", "42").expect("Failed to set property");
 
     // Change key but set the property to the SAME value
-    with_properties(&dataset, &key2, [("oxide:epoch", "42")])
+    let options = ChangeKeyOptions::new(KeyMaterial::hex([0xBB; 32]))
+        .build()
+        .unwrap();
+    with_properties(&dataset, &options, [("oxide:epoch", "42")])
         .await
         .expect("Should succeed even when property value unchanged");
 
@@ -263,8 +278,8 @@ async fn test_key_rotation_only_changes_specified_properties() {
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/side_effects", pool.name())).unwrap();
 
-    let key1 = EncryptionKey::from_bytes([0x11; 32]);
-    let key2 = EncryptionKey::from_bytes([0x22; 32]);
+    let key1 = KeyMaterial::hex([0x11; 32]);
+    let key2 = KeyMaterial::hex([0x22; 32]);
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
@@ -280,9 +295,12 @@ async fn test_key_rotation_only_changes_specified_properties() {
     let before = get_all_properties(dataset.as_str());
 
     // Rotate key and change ONLY myapp:will_change and add myapp:new_prop
+    let options = ChangeKeyOptions::new(KeyMaterial::hex([0x22; 32]))
+        .build()
+        .unwrap();
     with_properties(
         &dataset,
-        &key2,
+        &options,
         [
             ("myapp:will_change", "new_value"),
             ("myapp:new_prop", "brand_new"),
@@ -404,9 +422,10 @@ async fn test_key_rotation_preserves_keylocation() {
     );
 
     // Rotate the key
-    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+    let key2 = KeyMaterial::hex([0xBB; 32]);
     let no_props: [(&str, &str); 0] = [];
-    with_properties(&dataset, &key2, no_props)
+    let options = ChangeKeyOptions::new(key2).build().unwrap();
+    with_properties(&dataset, &options, no_props)
         .await
         .expect("Key rotation should succeed");
 

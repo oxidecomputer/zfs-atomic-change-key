@@ -7,6 +7,7 @@
 use std::process::Output;
 use tokio::process::Command;
 
+use crate::change_key::{ChangeKeyOptions, KeyMaterial};
 use crate::error::{CommandFailureInfo, ExecutionError};
 
 /// Path to the ZFS command.
@@ -129,18 +130,75 @@ pub(crate) fn zfs_program_command(pool: &str) -> Command {
 
 /// Create a command for changing a ZFS dataset's encryption key.
 ///
-/// The hex-encoded key should be piped to stdin using `execute_with_stdin`.
+/// The key should be piped to stdin using `execute_with_stdin`.
 /// This is the direct path for key-only changes (no property updates).
 ///
-/// Note: We only set `keyformat=hex` (required for our hex key input).
-/// We intentionally omit `keylocation` to preserve the dataset's existing
-/// keylocation setting (which may be `file://`, `https://`, etc.).
-pub(crate) fn zfs_change_key_command(dataset: &str) -> Command {
+/// Command options are built based on the provided `ChangeKeyOptions`:
+/// - `-o keyformat=X` - set based on key material type (hex, raw, passphrase)
+/// - `-o keylocation=X` - if specified in options
+/// - `-o pbkdf2iters=X` - if specified in options (passphrase only)
+/// - `-l` - if load_key_first is true
+pub(crate) fn zfs_change_key_command(dataset: &str, options: &ChangeKeyOptions) -> Command {
     let mut cmd = Command::new(PFEXEC);
     cmd.env_clear();
     cmd.env("LC_ALL", "C.UTF-8");
-    cmd.args([ZFS, "change-key", "-o", "keyformat=hex", dataset]);
+
+    cmd.arg(ZFS);
+    cmd.arg("change-key");
+
+    // Add -l flag if load_key_first is set
+    if options.load_key_first() {
+        cmd.arg("-l");
+    }
+
+    // Set keyformat based on key type
+    let key = options.key();
+    cmd.arg("-o");
+    cmd.arg(format!("keyformat={}", key.format().as_str()));
+
+    // Add keylocation if specified
+    if let Some(loc) = options.keylocation() {
+        cmd.arg("-o");
+        cmd.arg(format!("keylocation={}", loc));
+    }
+
+    // Add pbkdf2iters if specified
+    if let Some(iters) = options.pbkdf2iters() {
+        cmd.arg("-o");
+        cmd.arg(format!("pbkdf2iters={}", iters));
+    }
+
+    // Add the dataset name
+    cmd.arg(dataset);
+
     cmd
+}
+
+/// Format key material for stdin to `zfs change-key`.
+///
+/// Returns a `Vec<u8>` that MUST be zeroized after use.
+///
+/// Format depends on key type:
+/// - Hex: 64 hex characters + newline
+/// - Raw: 32 raw bytes (no newline)
+/// - Passphrase: UTF-8 string + newline
+pub(crate) fn format_key_for_stdin(key: &KeyMaterial) -> Vec<u8> {
+    match key {
+        KeyMaterial::Hex(bytes) => {
+            let mut s = hex::encode(bytes);
+            s.push('\n');
+            s.into_bytes()
+        }
+        KeyMaterial::Raw(bytes) => {
+            // Raw: 32 bytes, no newline
+            bytes.to_vec()
+        }
+        KeyMaterial::Passphrase(s) => {
+            let mut data = s.as_bytes().to_vec();
+            data.push(b'\n');
+            data
+        }
+    }
 }
 
 #[cfg(test)]
@@ -255,29 +313,107 @@ mod tests {
     }
 
     #[test]
-    fn test_zfs_change_key_command_structure() {
-        let cmd = zfs_change_key_command("tank/encrypted");
+    fn test_zfs_change_key_command_hex_format() {
+        use crate::change_key::KeyMaterial;
+
+        let key = KeyMaterial::hex([0xAA; 32]);
+        let options = ChangeKeyOptions::new(key).build().unwrap();
+        let cmd = zfs_change_key_command("tank/encrypted", &options);
         let std_cmd = cmd.as_std();
 
         // Verify the program is pfexec
         assert_eq!(std_cmd.get_program(), PFEXEC);
 
-        // Verify the arguments - note: keylocation is intentionally omitted
-        // to preserve the dataset's existing keylocation setting
+        // Verify the arguments
         let args: Vec<_> = std_cmd.get_args().collect();
-        assert_eq!(args.len(), 5);
-        assert_eq!(args[0], ZFS);
-        assert_eq!(args[1], "change-key");
-        assert_eq!(args[2], "-o");
-        assert_eq!(args[3], "keyformat=hex");
-        assert_eq!(args[4], "tank/encrypted");
+        assert!(args.contains(&std::ffi::OsStr::new("change-key")));
+        assert!(args.contains(&std::ffi::OsStr::new("keyformat=hex")));
+        assert!(args.contains(&std::ffi::OsStr::new("tank/encrypted")));
+    }
+
+    #[test]
+    fn test_zfs_change_key_command_raw_format() {
+        use crate::change_key::KeyMaterial;
+
+        let key = KeyMaterial::raw([0xBB; 32]);
+        let options = ChangeKeyOptions::new(key).build().unwrap();
+        let cmd = zfs_change_key_command("tank/raw", &options);
+        let std_cmd = cmd.as_std();
+
+        let args: Vec<_> = std_cmd.get_args().collect();
+        assert!(args.contains(&std::ffi::OsStr::new("keyformat=raw")));
+    }
+
+    #[test]
+    fn test_zfs_change_key_command_passphrase_format() {
+        use crate::change_key::KeyMaterial;
+
+        let key = KeyMaterial::passphrase("my-secure-passphrase").unwrap();
+        let options = ChangeKeyOptions::new(key).build().unwrap();
+        let cmd = zfs_change_key_command("tank/pass", &options);
+        let std_cmd = cmd.as_std();
+
+        let args: Vec<_> = std_cmd.get_args().collect();
+        assert!(args.contains(&std::ffi::OsStr::new("keyformat=passphrase")));
+    }
+
+    #[test]
+    fn test_zfs_change_key_command_with_keylocation() {
+        use crate::change_key::KeyMaterial;
+
+        let key = KeyMaterial::hex([0xAA; 32]);
+        let options = ChangeKeyOptions::new(key)
+            .keylocation("file:///path/to/key")
+            .build()
+            .unwrap();
+        let cmd = zfs_change_key_command("tank/loc", &options);
+        let std_cmd = cmd.as_std();
+
+        let args: Vec<_> = std_cmd.get_args().collect();
+        assert!(args.contains(&std::ffi::OsStr::new("keylocation=file:///path/to/key")));
+    }
+
+    #[test]
+    fn test_zfs_change_key_command_with_pbkdf2iters() {
+        use crate::change_key::KeyMaterial;
+
+        let key = KeyMaterial::passphrase("my-secure-passphrase").unwrap();
+        let options = ChangeKeyOptions::new(key)
+            .pbkdf2iters(500_000)
+            .build()
+            .unwrap();
+        let cmd = zfs_change_key_command("tank/pbkdf", &options);
+        let std_cmd = cmd.as_std();
+
+        let args: Vec<_> = std_cmd.get_args().collect();
+        assert!(args.contains(&std::ffi::OsStr::new("pbkdf2iters=500000")));
+    }
+
+    #[test]
+    fn test_zfs_change_key_command_load_key_first() {
+        use crate::change_key::KeyMaterial;
+
+        let key = KeyMaterial::hex([0xAA; 32]);
+        let options = ChangeKeyOptions::new(key)
+            .load_key_first()
+            .build()
+            .unwrap();
+        let cmd = zfs_change_key_command("tank/load", &options);
+        let std_cmd = cmd.as_std();
+
+        let args: Vec<_> = std_cmd.get_args().collect();
+        assert!(args.contains(&std::ffi::OsStr::new("-l")));
     }
 
     #[test]
     fn test_zfs_change_key_command_env_cleared() {
+        use crate::change_key::KeyMaterial;
+
         std::env::set_var("TEST_VAR_FOR_ZFS_CHANGE_KEY", "should_not_appear");
 
-        let cmd = zfs_change_key_command("tank/test");
+        let key = KeyMaterial::hex([0xAA; 32]);
+        let options = ChangeKeyOptions::new(key).build().unwrap();
+        let cmd = zfs_change_key_command("tank/test", &options);
         let std_cmd = cmd.as_std();
 
         // Should have exactly one env var: LC_ALL
@@ -287,6 +423,42 @@ mod tests {
         assert_eq!(envs[0].1, Some(std::ffi::OsStr::new("C.UTF-8")));
 
         std::env::remove_var("TEST_VAR_FOR_ZFS_CHANGE_KEY");
+    }
+
+    #[test]
+    fn test_format_key_for_stdin_hex() {
+        use crate::change_key::KeyMaterial;
+
+        let key = KeyMaterial::hex([0xAB; 32]);
+        let stdin = format_key_for_stdin(&key);
+
+        // Should be 64 hex chars + newline = 65 bytes
+        assert_eq!(stdin.len(), 65);
+        assert_eq!(&stdin[..64], b"abababababababababababababababababababababababababababababababab");
+        assert_eq!(stdin[64], b'\n');
+    }
+
+    #[test]
+    fn test_format_key_for_stdin_raw() {
+        use crate::change_key::KeyMaterial;
+
+        let key = KeyMaterial::raw([0xCD; 32]);
+        let stdin = format_key_for_stdin(&key);
+
+        // Should be exactly 32 bytes, no newline
+        assert_eq!(stdin.len(), 32);
+        assert_eq!(stdin, vec![0xCD; 32]);
+    }
+
+    #[test]
+    fn test_format_key_for_stdin_passphrase() {
+        use crate::change_key::KeyMaterial;
+
+        let key = KeyMaterial::passphrase("my-passphrase").unwrap();
+        let stdin = format_key_for_stdin(&key);
+
+        // Should be passphrase bytes + newline
+        assert_eq!(stdin, b"my-passphrase\n");
     }
 
     #[tokio::test]

@@ -11,7 +11,7 @@
 mod common;
 
 use common::{zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_unload_key, TestPool};
-use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{with_properties, ChangeKeyOptions, DatasetName, KeyMaterial};
 
 /// Test that property values with special characters are preserved exactly.
 ///
@@ -25,8 +25,8 @@ async fn test_property_values_with_special_characters() {
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/special_chars", pool.name())).unwrap();
 
-    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
-    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+    let key1 = KeyMaterial::hex([0xAA; 32]);
+    let key2 = KeyMaterial::hex([0xBB; 32]);
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
@@ -39,7 +39,8 @@ async fn test_property_values_with_special_characters() {
         ("oxide:mixed", "a=b c:d/e"),
     ];
 
-    with_properties(&dataset, &key2, test_values)
+    let options = ChangeKeyOptions::new(key2).build().unwrap();
+    with_properties(&dataset, &options, test_values)
         .await
         .expect("Key change with special character values should succeed");
 
@@ -55,7 +56,8 @@ async fn test_property_values_with_special_characters() {
 
     // Verify key was changed
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    zfs_load_key(&dataset, &key2).expect("New key should work");
+    let key2_for_load = KeyMaterial::hex([0xBB; 32]);
+    zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
 }
 
 /// Test that empty property values are handled correctly.
@@ -69,13 +71,14 @@ async fn test_empty_property_value() {
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/empty_val", pool.name())).unwrap();
 
-    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
-    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+    let key1 = KeyMaterial::hex([0xAA; 32]);
+    let key2 = KeyMaterial::hex([0xBB; 32]);
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Set a property to empty string
-    with_properties(&dataset, &key2, [("oxide:empty", "")])
+    let options = ChangeKeyOptions::new(key2).build().unwrap();
+    with_properties(&dataset, &options, [("oxide:empty", "")])
         .await
         .expect("Key change with empty property value should succeed");
 
@@ -85,7 +88,8 @@ async fn test_empty_property_value() {
 
     // Verify key was changed
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    zfs_load_key(&dataset, &key2).expect("New key should work");
+    let key2_for_load = KeyMaterial::hex([0xBB; 32]);
+    zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
 }
 
 /// Test key change with exactly one property.
@@ -99,13 +103,14 @@ async fn test_single_property() {
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/single_prop", pool.name())).unwrap();
 
-    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
-    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+    let key1 = KeyMaterial::hex([0xAA; 32]);
+    let key2 = KeyMaterial::hex([0xBB; 32]);
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Set exactly one property
-    with_properties(&dataset, &key2, [("oxide:only", "single")])
+    let options = ChangeKeyOptions::new(key2).build().unwrap();
+    with_properties(&dataset, &options, [("oxide:only", "single")])
         .await
         .expect("Key change with single property should succeed");
 
@@ -115,7 +120,8 @@ async fn test_single_property() {
 
     // Verify key was changed
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    zfs_load_key(&dataset, &key2).expect("New key should work");
+    let key2_for_load = KeyMaterial::hex([0xBB; 32]);
+    zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
 }
 
 /// Test that Unicode property values are handled correctly.
@@ -129,8 +135,8 @@ async fn test_unicode_property_values() {
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/unicode", pool.name())).unwrap();
 
-    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
-    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+    let key1 = KeyMaterial::hex([0xAA; 32]);
+    let key2 = KeyMaterial::hex([0xBB; 32]);
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
@@ -144,7 +150,8 @@ async fn test_unicode_property_values() {
         ("oxide:math", "∑∏∫∂√∞"),
     ];
 
-    with_properties(&dataset, &key2, test_values)
+    let options = ChangeKeyOptions::new(key2).build().unwrap();
+    with_properties(&dataset, &options, test_values)
         .await
         .expect("Key change with Unicode values should succeed");
 
@@ -160,7 +167,8 @@ async fn test_unicode_property_values() {
 
     // Verify key was changed
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    zfs_load_key(&dataset, &key2).expect("New key should work");
+    let key2_for_load = KeyMaterial::hex([0xBB; 32]);
+    zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
 }
 
 /// Stress test with maximum inputs to verify channel program resource limits.
@@ -186,8 +194,8 @@ async fn test_max_properties_max_sizes() {
         .expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/max_stress", pool.name())).unwrap();
 
-    let key1 = EncryptionKey::from_bytes([0x11; 32]);
-    let key2 = EncryptionKey::from_bytes([0x22; 32]);
+    let key1 = KeyMaterial::hex([0x11; 32]);
+    let key2 = KeyMaterial::hex([0x22; 32]);
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
@@ -225,7 +233,8 @@ async fn test_max_properties_max_sizes() {
     );
 
     // This should succeed without hitting resource limits
-    let result = with_properties(&dataset, &key2, prop_refs).await;
+    let options = ChangeKeyOptions::new(key2).build().unwrap();
+    let result = with_properties(&dataset, &options, prop_refs).await;
 
     match &result {
         Ok(()) => println!("Success!"),
@@ -249,5 +258,6 @@ async fn test_max_properties_max_sizes() {
 
     // Verify key was changed
     zfs_unload_key(&dataset).expect("Failed to unload key");
-    zfs_load_key(&dataset, &key2).expect("New key should work");
+    let key2_for_load = KeyMaterial::hex([0x22; 32]);
+    zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
 }

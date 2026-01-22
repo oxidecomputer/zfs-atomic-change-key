@@ -20,7 +20,7 @@ use common::{zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_unload_ke
 use proptest::prelude::*;
 use std::process::Command;
 use tokio::runtime::Runtime;
-use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{with_properties, ChangeKeyOptions, DatasetName, KeyMaterial};
 
 /// Create a tokio runtime for running async code in proptest.
 fn runtime() -> Runtime {
@@ -70,30 +70,32 @@ proptest! {
         // Skip if keys are identical (not a useful test case)
         prop_assume!(initial_key_bytes != new_key_bytes);
 
-        let initial_key = EncryptionKey::from_bytes(initial_key_bytes);
-        let new_key = EncryptionKey::from_bytes(new_key_bytes);
-
         runtime().block_on(async {
             let pool = TestPool::create().await.expect("Failed to create pool");
             let dataset = DatasetName::new(&format!("{}/fuzz_key", pool.name())).unwrap();
 
             // Create encrypted dataset with initial key
+            let initial_key = KeyMaterial::hex(initial_key_bytes);
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create encrypted dataset");
 
             // Change to new key (no properties)
+            let new_key = KeyMaterial::hex(new_key_bytes);
+            let options = ChangeKeyOptions::new(new_key).build().unwrap();
             let no_props: [(&'static str, &str); 0] = [];
-            with_properties(&dataset, &new_key, no_props)
+            with_properties(&dataset, &options, no_props)
                 .await
                 .expect("Key rotation should succeed");
 
             // Verify: unload, old key fails, new key works
             zfs_unload_key(&dataset).expect("Failed to unload key");
+            let initial_key_for_test = KeyMaterial::hex(initial_key_bytes);
             prop_assert!(
-                zfs_load_key(&dataset, &initial_key).is_err(),
+                zfs_load_key(&dataset, &initial_key_for_test).is_err(),
                 "Old key should be rejected"
             );
-            zfs_load_key(&dataset, &new_key).expect("New key should work");
+            let new_key_for_load = KeyMaterial::hex(new_key_bytes);
+            zfs_load_key(&dataset, &new_key_for_load).expect("New key should work");
 
             Ok(())
         })?;
@@ -116,8 +118,8 @@ proptest! {
         value1 in "[a-zA-Z0-9][a-zA-Z0-9 =:/.\\-]{0,48}[a-zA-Z0-9]",
         value2 in "[a-zA-Z0-9][a-zA-Z0-9 =:/.\\-]{0,48}[a-zA-Z0-9]",
     ) {
-        let initial_key = EncryptionKey::from_bytes([0x00; 32]);
-        let new_key = EncryptionKey::from_bytes(key_bytes);
+        let initial_key = KeyMaterial::hex([0x00; 32]);
+        let new_key = KeyMaterial::hex(key_bytes);
 
         runtime().block_on(async {
             let pool = TestPool::create().await.expect("Failed to create pool");
@@ -178,8 +180,8 @@ proptest! {
             "test:prop4",
         ];
 
-        let initial_key = EncryptionKey::from_bytes([0xFF; 32]);
-        let new_key = EncryptionKey::from_bytes(key_bytes);
+        let initial_key = KeyMaterial::hex([0xFF; 32]);
+        let new_key = KeyMaterial::hex(key_bytes);
 
         runtime().block_on(async {
             let pool = TestPool::create().await.expect("Failed to create pool");
@@ -239,10 +241,10 @@ proptest! {
         prop_assume!(key2_bytes != key3_bytes);
         prop_assume!(key1_bytes != key3_bytes);
 
-        let initial_key = EncryptionKey::from_bytes([0x00; 32]);
-        let key1 = EncryptionKey::from_bytes(key1_bytes);
-        let key2 = EncryptionKey::from_bytes(key2_bytes);
-        let key3 = EncryptionKey::from_bytes(key3_bytes);
+        let initial_key = KeyMaterial::hex([0x00; 32]);
+        let key1 = KeyMaterial::hex(key1_bytes);
+        let key2 = KeyMaterial::hex(key2_bytes);
+        let key3 = KeyMaterial::hex(key3_bytes);
 
         runtime().block_on(async {
             let pool = TestPool::create().await.expect("Failed to create pool");
@@ -341,7 +343,7 @@ proptest! {
             set_property_cmd(&dataset_name, "test:prop2", &orig_value2);
 
             // Attempt key change (will fail on unencrypted dataset)
-            let key = EncryptionKey::from_bytes([0xEE; 32]);
+            let key = KeyMaterial::hex([0xEE; 32]);
             let result = with_properties(&dataset, &key, [
                 ("test:prop1", new_value1.as_str()),
                 ("test:prop2", new_value2.as_str()),
@@ -395,7 +397,7 @@ proptest! {
             prop_assert_eq!(initial, "-", "Property should not exist initially");
 
             // Attempt to set it during a failing key change
-            let key = EncryptionKey::from_bytes([0xFF; 32]);
+            let key = KeyMaterial::hex([0xFF; 32]);
 
             // We need to use a static property name, so we'll use a fixed one
             let result = with_properties(&dataset, &key, [
@@ -443,11 +445,11 @@ proptest! {
             let dataset = DatasetName::new(&format!("{}/seq_fuzz", pool.name())).unwrap();
 
             // Generate keys for all rotations
-            let initial_key = EncryptionKey::from_bytes([0x00; 32]);
-            let keys: Vec<EncryptionKey> = (0..rotation_count)
+            let initial_key = KeyMaterial::hex([0x00; 32]);
+            let keys: Vec<KeyMaterial> = (0..rotation_count)
                 .map(|i| {
                     let byte = base_key_byte.wrapping_add(i as u8 + 1);
-                    EncryptionKey::from_bytes([byte; 32])
+                    KeyMaterial::hex([byte; 32])
                 })
                 .collect();
 
@@ -457,7 +459,8 @@ proptest! {
             // Perform all rotations
             for (i, key) in keys.iter().enumerate() {
                 let epoch = format!("{}", i + 1);
-                with_properties(&dataset, key, [("test:epoch", epoch.as_str())])
+                let options = ChangeKeyOptions::new(key.clone()).build().unwrap();
+                with_properties(&dataset, &options, [("test:epoch", epoch.as_str())])
                     .await
                     .expect(&format!("Rotation {} should succeed", i + 1));
 
@@ -525,13 +528,14 @@ proptest! {
             let pool = TestPool::create().await.expect("Failed to create pool");
             let dataset = DatasetName::new(&format!("{}/fuzz_special", pool.name())).unwrap();
 
-            let initial_key = EncryptionKey::from_bytes([0xAA; 32]);
-            let new_key = EncryptionKey::from_bytes([0xBB; 32]);
+            let initial_key = KeyMaterial::hex([0xAA; 32]);
+            let new_key = KeyMaterial::hex([0xBB; 32]);
 
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create encrypted dataset");
 
-            with_properties(&dataset, &new_key, [
+            let options = ChangeKeyOptions::new(new_key).build().unwrap();
+            with_properties(&dataset, &options, [
                 ("test:special", value.as_str()),
             ])
             .await
@@ -566,13 +570,14 @@ proptest! {
             let pool = TestPool::create().await.expect("Failed to create pool");
             let dataset = DatasetName::new(&format!("{}/fuzz_len", pool.name())).unwrap();
 
-            let initial_key = EncryptionKey::from_bytes([0xCC; 32]);
-            let new_key = EncryptionKey::from_bytes([0xDD; 32]);
+            let initial_key = KeyMaterial::hex([0xCC; 32]);
+            let new_key = KeyMaterial::hex([0xDD; 32]);
 
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create encrypted dataset");
 
-            with_properties(&dataset, &new_key, [
+            let options = ChangeKeyOptions::new(new_key).build().unwrap();
+            with_properties(&dataset, &options, [
                 ("test:longval", value.as_str()),
             ])
             .await
@@ -605,13 +610,11 @@ proptest! {
         // Value that will be both original and "new"
         value in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,30}[a-zA-Z0-9]",
     ) {
-        let initial_key = EncryptionKey::from_bytes([0x00; 32]);
-        let new_key = EncryptionKey::from_bytes(key_bytes);
-
         runtime().block_on(async {
             let pool = TestPool::create().await.expect("Failed to create pool");
             let dataset = DatasetName::new(&format!("{}/same_val", pool.name())).unwrap();
 
+            let initial_key = KeyMaterial::hex([0x00; 32]);
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create dataset");
 
@@ -619,7 +622,9 @@ proptest! {
             set_property_cmd(dataset.as_str(), "test:idempotent", &value);
 
             // Change key while setting property to the SAME value
-            with_properties(&dataset, &new_key, [
+            let new_key = KeyMaterial::hex(key_bytes);
+            let options = ChangeKeyOptions::new(new_key).build().unwrap();
+            with_properties(&dataset, &options, [
                 ("test:idempotent", value.as_str()),
             ])
             .await
@@ -635,7 +640,8 @@ proptest! {
 
             // Verify key was changed
             zfs_unload_key(&dataset).expect("Failed to unload key");
-            zfs_load_key(&dataset, &new_key).expect("New key should work");
+            let new_key_for_load = KeyMaterial::hex(key_bytes);
+            zfs_load_key(&dataset, &new_key_for_load).expect("New key should work");
 
             Ok(())
         })?;
@@ -661,9 +667,7 @@ proptest! {
             let pool = TestPool::create().await.expect("Failed to create pool");
             let dataset = DatasetName::new(&format!("{}/unicode", pool.name())).unwrap();
 
-            let initial_key = EncryptionKey::from_bytes([0x00; 32]);
-            let new_key = EncryptionKey::from_bytes(key_bytes);
-
+            let initial_key = KeyMaterial::hex([0x00; 32]);
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create dataset");
 
@@ -671,7 +675,9 @@ proptest! {
             let unicode_idx = key_bytes[0] as usize % unicode_parts.len();
             let unicode_value = format!("{}{}{}", prefix, unicode_parts[unicode_idx], suffix);
 
-            with_properties(&dataset, &new_key, [
+            let new_key = KeyMaterial::hex(key_bytes);
+            let options = ChangeKeyOptions::new(new_key).build().unwrap();
+            with_properties(&dataset, &options, [
                 ("test:unicode", unicode_value.as_str()),
             ])
             .await
@@ -686,7 +692,8 @@ proptest! {
 
             // Verify key changed
             zfs_unload_key(&dataset).expect("Failed to unload key");
-            zfs_load_key(&dataset, &new_key).expect("New key should work");
+            let new_key_for_load = KeyMaterial::hex(key_bytes);
+            zfs_load_key(&dataset, &new_key_for_load).expect("New key should work");
 
             Ok(())
         })?;
@@ -707,13 +714,11 @@ proptest! {
         // Random value for property we WILL change
         new_value in "[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,20}[a-zA-Z0-9]",
     ) {
-        let initial_key = EncryptionKey::from_bytes([0x00; 32]);
-        let new_key = EncryptionKey::from_bytes(key_bytes);
-
         runtime().block_on(async {
             let pool = TestPool::create().await.expect("Failed to create pool");
             let dataset = DatasetName::new(&format!("{}/side_effect", pool.name())).unwrap();
 
+            let initial_key = KeyMaterial::hex([0x00; 32]);
             zfs_create_encrypted(&dataset, &initial_key)
                 .expect("Failed to create dataset");
 
@@ -725,7 +730,9 @@ proptest! {
             let before = get_all_properties(dataset.as_str());
 
             // Rotate key, changing ONLY test:changed
-            with_properties(&dataset, &new_key, [
+            let new_key = KeyMaterial::hex(key_bytes);
+            let options = ChangeKeyOptions::new(new_key).build().unwrap();
+            with_properties(&dataset, &options, [
                 ("test:changed", new_value.as_str()),
             ])
             .await

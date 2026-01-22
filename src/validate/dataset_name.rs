@@ -10,7 +10,7 @@ use crate::error::{InvalidDatasetName, MAX_DATASET_NAME_LEN};
 
 use super::PoolName;
 
-/// A validated ZFS dataset name.
+/// A validated ZFS dataset name for encryption key operations.
 ///
 /// Dataset names can only contain:
 /// - Alphanumeric characters (a-z, A-Z, 0-9)
@@ -18,16 +18,17 @@ use super::PoolName;
 /// - Underscore `_`
 /// - Hyphen `-`
 /// - Period `.`
-/// - At sign `@` (for snapshot names like `pool/dataset@snap`) - at most one
-/// - Colon `:` (rarely used) - at most one, mutually exclusive with `@`
+/// - Colon `:` (rarely used in dataset names)
 ///
 /// Additional rules:
-/// - Cannot start or end with `/`, `@`, or `:`
+/// - Cannot start or end with `/`
 /// - Cannot contain consecutive slashes
-/// - Cannot contain both `@` and `:` (mutually exclusive)
+/// - Cannot contain `@` (snapshots cannot have their keys changed)
+/// - Cannot contain `#` (bookmarks cannot have their keys changed)
 ///
 /// This prevents Lua injection attacks when the name is embedded in
-/// channel program scripts.
+/// channel program scripts, and rejects dataset types that don't support
+/// key changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatasetName(String);
 
@@ -48,11 +49,22 @@ impl DatasetName {
             return Err(InvalidDatasetName::too_long(s.len(), MAX_DATASET_NAME_LEN));
         }
 
+        // Reject snapshots (contain @) - cannot change encryption keys on snapshots
+        if s.contains('@') {
+            return Err(InvalidDatasetName::is_snapshot(s));
+        }
+
+        // Reject bookmarks (contain #) - cannot change encryption keys on bookmarks
+        if s.contains('#') {
+            return Err(InvalidDatasetName::is_bookmark(s));
+        }
+
         // Check for valid characters only
-        // ZFS allows: alphanumeric, '/', '_', '-', '.', ':', '@'
+        // ZFS allows: alphanumeric, '/', '_', '-', '.', ':'
         // We explicitly reject: quotes, backslashes, control characters, spaces
+        // Note: '@' and '#' are already rejected above for snapshots/bookmarks
         for c in s.chars() {
-            if !c.is_ascii_alphanumeric() && !"/-_.:@".contains(c) {
+            if !c.is_ascii_alphanumeric() && !"/-_.:".contains(c) {
                 return Err(InvalidDatasetName::invalid_char(s, c));
             }
         }
@@ -64,29 +76,6 @@ impl DatasetName {
 
         if s.contains("//") {
             return Err(InvalidDatasetName::consecutive_slashes(s));
-        }
-
-        // Validate @ usage (for snapshots): at most once, not at start/end
-        let at_count = s.chars().filter(|c| *c == '@').count();
-        if at_count > 1 {
-            return Err(InvalidDatasetName::multiple_snapshots(s));
-        }
-        if s.starts_with('@') || s.ends_with('@') {
-            return Err(InvalidDatasetName::starts_or_ends_with_snapshot(s));
-        }
-
-        // Validate : usage (for bookmarks): at most once, not at start/end
-        let colon_count = s.chars().filter(|c| *c == ':').count();
-        if colon_count > 1 {
-            return Err(InvalidDatasetName::multiple_colons(s));
-        }
-        if s.starts_with(':') || s.ends_with(':') {
-            return Err(InvalidDatasetName::starts_or_ends_with_colon(s));
-        }
-
-        // Cannot have both @ and : (snapshot and bookmark are mutually exclusive)
-        if at_count > 0 && colon_count > 0 {
-            return Err(InvalidDatasetName::snapshot_and_bookmark(s));
         }
 
         Ok(Self(s.to_string()))
@@ -148,8 +137,9 @@ mod tests {
         assert!(DatasetName::new("tank/data-set").is_ok());
         assert!(DatasetName::new("tank/data_set").is_ok());
         assert!(DatasetName::new("tank/data.set").is_ok());
-        assert!(DatasetName::new("tank/dataset@snap").is_ok());
         assert!(DatasetName::new("rpool/ROOT/ubuntu").is_ok());
+        // Colons are allowed (rarely used but valid)
+        assert!(DatasetName::new("tank/data:set").is_ok());
     }
 
     #[test]
@@ -176,18 +166,17 @@ mod tests {
         assert!(DatasetName::new("tank/").is_err());
         assert!(DatasetName::new("tank//dataset").is_err());
 
-        // Multiple @ (snapshot delimiter)
-        assert!(DatasetName::new("tank/ds@snap1@snap2").is_err());
-        assert!(DatasetName::new("@tank").is_err());
-        assert!(DatasetName::new("tank@").is_err());
+        // Snapshots (cannot change keys on snapshots)
+        let err = DatasetName::new("tank/dataset@snap").unwrap_err();
+        assert!(matches!(err, InvalidDatasetName::IsSnapshot { .. }));
+        let err = DatasetName::new("tank@snap").unwrap_err();
+        assert!(matches!(err, InvalidDatasetName::IsSnapshot { .. }));
 
-        // Multiple :
-        assert!(DatasetName::new("tank:foo:bar").is_err());
-        assert!(DatasetName::new(":tank").is_err());
-        assert!(DatasetName::new("tank:").is_err());
-
-        // Both @ and : (mutually exclusive)
-        assert!(DatasetName::new("tank/ds@snap:bm").is_err());
+        // Bookmarks (cannot change keys on bookmarks)
+        let err = DatasetName::new("tank/dataset#bookmark").unwrap_err();
+        assert!(matches!(err, InvalidDatasetName::IsBookmark { .. }));
+        let err = DatasetName::new("tank#bm").unwrap_err();
+        assert!(matches!(err, InvalidDatasetName::IsBookmark { .. }));
     }
 
     #[test]

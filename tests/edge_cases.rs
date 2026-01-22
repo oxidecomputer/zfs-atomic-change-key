@@ -58,6 +58,111 @@ async fn test_property_values_with_special_characters() {
     zfs_load_key(&dataset, &key2).expect("New key should work");
 }
 
+/// Test that empty property values are handled correctly.
+///
+/// ZFS allows empty property values, and they should be preserved exactly.
+#[tokio::test]
+#[ignore]
+async fn test_empty_property_value() {
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/empty_val", pool.name())).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
+    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Set a property to empty string
+    with_properties(&dataset, &key2, [("oxide:empty", "")])
+        .await
+        .expect("Key change with empty property value should succeed");
+
+    // Verify empty value is preserved
+    let actual = zfs_get_property(&dataset, "oxide:empty").expect("Failed to get property");
+    assert_eq!(actual, "", "Empty property value should be preserved");
+
+    // Verify key was changed
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+    zfs_load_key(&dataset, &key2).expect("New key should work");
+}
+
+/// Test key change with exactly one property.
+///
+/// This tests the boundary case of a single property update.
+#[tokio::test]
+#[ignore]
+async fn test_single_property() {
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/single_prop", pool.name())).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
+    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Set exactly one property
+    with_properties(&dataset, &key2, [("oxide:only", "single")])
+        .await
+        .expect("Key change with single property should succeed");
+
+    // Verify property was set
+    let actual = zfs_get_property(&dataset, "oxide:only").expect("Failed to get property");
+    assert_eq!(actual, "single");
+
+    // Verify key was changed
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+    zfs_load_key(&dataset, &key2).expect("New key should work");
+}
+
+/// Test that Unicode property values are handled correctly.
+///
+/// ZFS and Lua both support UTF-8, so Unicode values should work.
+#[tokio::test]
+#[ignore]
+async fn test_unicode_property_values() {
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/unicode", pool.name())).unwrap();
+
+    let key1 = EncryptionKey::from_bytes([0xAA; 32]);
+    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Test various Unicode strings
+    // Note: We avoid characters like brackets which are rejected by validation
+    let test_values = [
+        ("oxide:japanese", "日本語テスト"),
+        ("oxide:chinese", "中文测试"),
+        ("oxide:korean", "한국어 테스트"),
+        ("oxide:arabic", "اختبار عربي"),
+        ("oxide:math", "∑∏∫∂√∞"),
+    ];
+
+    with_properties(&dataset, &key2, test_values)
+        .await
+        .expect("Key change with Unicode values should succeed");
+
+    // Verify all values preserved exactly
+    for (name, expected) in test_values {
+        let actual = zfs_get_property(&dataset, name).expect(&format!("Failed to get {}", name));
+        assert_eq!(
+            actual, expected,
+            "Property {} Unicode value not preserved: expected '{}', got '{}'",
+            name, expected, actual
+        );
+    }
+
+    // Verify key was changed
+    zfs_unload_key(&dataset).expect("Failed to unload key");
+    zfs_load_key(&dataset, &key2).expect("New key should work");
+}
+
 /// Stress test with maximum inputs to verify channel program resource limits.
 ///
 /// This test verifies the channel program can handle:

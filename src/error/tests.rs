@@ -55,72 +55,30 @@ fn test_invalid_dataset_name_consecutive_slashes() {
 }
 
 #[test]
-fn test_invalid_dataset_name_multiple_snapshots() {
-    let err = InvalidDatasetName::multiple_snapshots("tank@snap1@snap2");
+fn test_invalid_dataset_name_is_snapshot() {
+    let err = InvalidDatasetName::is_snapshot("tank/data@snap");
     assert_eq!(
         err.to_string(),
-        "dataset name 'tank@snap1@snap2' cannot contain more than one '@' (snapshot delimiter)"
+        "cannot change encryption key on snapshot 'tank/data@snap' (snapshots inherit encryption from their parent dataset)"
     );
     assert!(matches!(
         err,
-        InvalidDatasetName::MultipleSnapshots { ref name }
-        if name == "tank@snap1@snap2"
+        InvalidDatasetName::IsSnapshot { ref name }
+        if name == "tank/data@snap"
     ));
 }
 
 #[test]
-fn test_invalid_dataset_name_starts_or_ends_with_snapshot() {
-    let err = InvalidDatasetName::starts_or_ends_with_snapshot("@tank");
+fn test_invalid_dataset_name_is_bookmark() {
+    let err = InvalidDatasetName::is_bookmark("tank/data#bookmark");
     assert_eq!(
         err.to_string(),
-        "dataset name '@tank' cannot start or end with '@'"
+        "cannot change encryption key on bookmark 'tank/data#bookmark' (bookmarks are references, not datasets)"
     );
     assert!(matches!(
         err,
-        InvalidDatasetName::StartsOrEndsWithSnapshot { ref name }
-        if name == "@tank"
-    ));
-}
-
-#[test]
-fn test_invalid_dataset_name_multiple_colons() {
-    let err = InvalidDatasetName::multiple_colons("tank:a:b");
-    assert_eq!(
-        err.to_string(),
-        "dataset name 'tank:a:b' cannot contain more than one ':'"
-    );
-    assert!(matches!(
-        err,
-        InvalidDatasetName::MultipleColons { ref name }
-        if name == "tank:a:b"
-    ));
-}
-
-#[test]
-fn test_invalid_dataset_name_starts_or_ends_with_colon() {
-    let err = InvalidDatasetName::starts_or_ends_with_colon(":tank");
-    assert_eq!(
-        err.to_string(),
-        "dataset name ':tank' cannot start or end with ':'"
-    );
-    assert!(matches!(
-        err,
-        InvalidDatasetName::StartsOrEndsWithColon { ref name }
-        if name == ":tank"
-    ));
-}
-
-#[test]
-fn test_invalid_dataset_name_snapshot_and_bookmark() {
-    let err = InvalidDatasetName::snapshot_and_bookmark("tank@snap:bm");
-    assert_eq!(
-        err.to_string(),
-        "dataset name 'tank@snap:bm' cannot contain both '@' (snapshot) and ':' (bookmark)"
-    );
-    assert!(matches!(
-        err,
-        InvalidDatasetName::SnapshotAndBookmark { ref name }
-        if name == "tank@snap:bm"
+        InvalidDatasetName::IsBookmark { ref name }
+        if name == "tank/data#bookmark"
     ));
 }
 

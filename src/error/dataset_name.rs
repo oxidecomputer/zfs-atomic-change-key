@@ -30,20 +30,11 @@ pub enum InvalidDatasetName {
     #[error("dataset name '{name}' cannot contain consecutive slashes")]
     ConsecutiveSlashes { name: String },
 
-    #[error("dataset name '{name}' cannot contain more than one '@' (snapshot delimiter)")]
-    MultipleSnapshots { name: String },
+    #[error("cannot change encryption key on snapshot '{name}' (snapshots inherit encryption from their parent dataset)")]
+    IsSnapshot { name: String },
 
-    #[error("dataset name '{name}' cannot start or end with '@'")]
-    StartsOrEndsWithSnapshot { name: String },
-
-    #[error("dataset name '{name}' cannot contain more than one ':'")]
-    MultipleColons { name: String },
-
-    #[error("dataset name '{name}' cannot start or end with ':'")]
-    StartsOrEndsWithColon { name: String },
-
-    #[error("dataset name '{name}' cannot contain both '@' (snapshot) and ':' (bookmark)")]
-    SnapshotAndBookmark { name: String },
+    #[error("cannot change encryption key on bookmark '{name}' (bookmarks are references, not datasets)")]
+    IsBookmark { name: String },
 }
 
 impl InvalidDatasetName {
@@ -74,32 +65,14 @@ impl InvalidDatasetName {
         }
     }
 
-    pub(crate) fn multiple_snapshots(name: &str) -> Self {
-        Self::MultipleSnapshots {
+    pub(crate) fn is_snapshot(name: &str) -> Self {
+        Self::IsSnapshot {
             name: name.to_string(),
         }
     }
 
-    pub(crate) fn starts_or_ends_with_snapshot(name: &str) -> Self {
-        Self::StartsOrEndsWithSnapshot {
-            name: name.to_string(),
-        }
-    }
-
-    pub(crate) fn multiple_colons(name: &str) -> Self {
-        Self::MultipleColons {
-            name: name.to_string(),
-        }
-    }
-
-    pub(crate) fn starts_or_ends_with_colon(name: &str) -> Self {
-        Self::StartsOrEndsWithColon {
-            name: name.to_string(),
-        }
-    }
-
-    pub(crate) fn snapshot_and_bookmark(name: &str) -> Self {
-        Self::SnapshotAndBookmark {
+    pub(crate) fn is_bookmark(name: &str) -> Self {
+        Self::IsBookmark {
             name: name.to_string(),
         }
     }

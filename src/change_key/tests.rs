@@ -2,24 +2,36 @@ use super::*;
 use crate::validate::{PropertyName, PropertyValue};
 
 #[test]
-fn test_lua_var_name_replaces_colons() {
-    let prop = PropertyName::new("oxide:epoch").unwrap();
-    assert_eq!(lua_var_name(&prop), "oxide_epoch");
+fn test_properties_to_lua_table_empty() {
+    assert_eq!(properties_to_lua_table(&[]), "{}");
 }
 
 #[test]
-fn test_lua_var_name_with_underscores() {
-    let prop = PropertyName::new("my_app:key_version").unwrap();
-    assert_eq!(lua_var_name(&prop), "my_app_key_version");
+fn test_properties_to_lua_table_single() {
+    let props = vec![UserProperty::new(
+        PropertyName::new("oxide:epoch").unwrap(),
+        PropertyValue::new("42").unwrap(),
+    )];
+    let lua = properties_to_lua_table(&props);
+    assert!(lua.contains(r#"name = "oxide:epoch""#));
+    assert!(lua.contains(r#"value = "42""#));
 }
 
 #[test]
-fn test_lua_var_name_long_names() {
-    let prop = PropertyName::new("mycompany:encryption_key_rotation_timestamp").unwrap();
-    assert_eq!(
-        lua_var_name(&prop),
-        "mycompany_encryption_key_rotation_timestamp"
-    );
+fn test_properties_to_lua_table_multiple() {
+    let props = vec![
+        UserProperty::new(
+            PropertyName::new("oxide:epoch").unwrap(),
+            PropertyValue::new("1").unwrap(),
+        ),
+        UserProperty::new(
+            PropertyName::new("oxide:key_id").unwrap(),
+            PropertyValue::new("abc").unwrap(),
+        ),
+    ];
+    let lua = properties_to_lua_table(&props);
+    assert!(lua.contains(r#"name = "oxide:epoch""#));
+    assert!(lua.contains(r#"name = "oxide:key_id""#));
 }
 
 #[test]
@@ -209,7 +221,7 @@ fn test_generate_lua_script_with_rollback_structure() {
 }
 
 #[test]
-fn test_generate_lua_script_rollback_on_property_failure() {
+fn test_generate_lua_script_rollback_structure() {
     let dataset = DatasetName::new("tank/partial_rollback").unwrap();
     let properties = vec![
         UserProperty::new(
@@ -231,43 +243,29 @@ fn test_generate_lua_script_rollback_on_property_failure() {
         &properties,
     );
 
-    // First property failure has no rollback (nothing set yet)
-    assert!(
-        script.contains("-- No properties set yet, nothing to rollback"),
-        "First property should have no rollback comment"
-    );
+    // Verify properties table contains all properties
+    assert!(script.contains(r#"name = "oxide:prop1""#));
+    assert!(script.contains(r#"name = "oxide:prop2""#));
+    assert!(script.contains(r#"name = "oxide:prop3""#));
+    assert!(script.contains(r#"value = "val1""#));
+    assert!(script.contains(r#"value = "val2""#));
+    assert!(script.contains(r#"value = "val3""#));
 
-    // Second property failure should rollback first property
-    // Third property failure should rollback first and second properties
-    // Verify partial rollback code exists for each property by counting occurrences
-    let set_prop_in_error_blocks = script.matches("Failed to set oxide:prop").count();
-    assert_eq!(
-        set_prop_in_error_blocks, 3,
-        "Should have error handling for all 3 properties"
-    );
+    // Verify Lua iteration constructs are used
+    assert!(script.contains("for _, prop in ipairs(props)"));
+    assert!(script.contains("for i, prop in ipairs(props)"));
 
-    // Verify rollback for key change failure includes all properties
-    // The rollback code appears in the section after "Phase 3"
+    // Verify rollback logic for partial failures (properties set so far)
+    assert!(script.contains("for j = 1, i - 1 do"));
+
+    // Verify rollback logic for key change failure (all properties)
     let key_change_pos = script.find("Phase 3").unwrap();
     let key_change_section = &script[key_change_pos..];
-
-    // All three properties should be in the rollback section
-    assert!(
-        key_change_section.contains("saved_props[\"oxide:prop1\"]"),
-        "Key change rollback should include prop1"
-    );
-    assert!(
-        key_change_section.contains("saved_props[\"oxide:prop2\"]"),
-        "Key change rollback should include prop2"
-    );
-    assert!(
-        key_change_section.contains("saved_props[\"oxide:prop3\"]"),
-        "Key change rollback should include prop3"
-    );
+    assert!(key_change_section.contains("for _, prop in ipairs(props)"));
 }
 
 #[test]
-fn test_generate_lua_script_single_property_rollback() {
+fn test_generate_lua_script_single_property() {
     let dataset = DatasetName::new("tank/single").unwrap();
     let properties = vec![UserProperty::new(
         PropertyName::new("oxide:single").unwrap(),
@@ -279,17 +277,12 @@ fn test_generate_lua_script_single_property_rollback() {
         &properties,
     );
 
-    // Verify the single property is read
-    assert!(script.contains("zfs.get_prop(dataset, \"oxide:single\")"));
+    // Verify properties table contains the property
+    assert!(script.contains(r#"name = "oxide:single""#));
+    assert!(script.contains(r#"value = "value""#));
 
-    // Verify the single property is set
-    assert!(script.contains("zfs.sync.set_prop(dataset, \"oxide:single\", \"value\")"));
-
-    // Verify rollback for key change failure
-    assert!(
-        script.contains("if saved_props[\"oxide:single\"]"),
-        "Key change rollback should check for saved single property"
-    );
+    // Verify iteration over properties
+    assert!(script.contains("for _, prop in ipairs(props)"));
 }
 
 // =========================================================================

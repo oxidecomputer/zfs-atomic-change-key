@@ -98,77 +98,26 @@ impl std::fmt::Debug for EncryptionKey {
 // Lua Generation Helpers
 // =============================================================================
 
-use crate::validate::PropertyName;
-
-/// Convert a property name to a safe Lua variable name.
+/// Generate a Lua table literal for the properties array.
 ///
-/// Replaces `:` with `_` since colons aren't valid in Lua identifiers.
-fn lua_var_name(prop: &PropertyName) -> String {
-    prop.as_str().replace(':', "_")
-}
+/// Produces: `{ { name = "foo:bar", value = "baz" }, ... }`
+fn properties_to_lua_table(properties: &[UserProperty]) -> String {
+    if properties.is_empty() {
+        return "{}".to_string();
+    }
 
-/// Generate Lua code to read current property values into `saved_props`.
-///
-/// The `zfs.get_prop` function returns "-" for unset user properties,
-/// so we only store actual values.
-fn build_read_properties_lua(properties: &[UserProperty]) -> String {
-    properties
+    let entries: Vec<String> = properties
         .iter()
         .map(|prop| {
             format!(
-                include_str!("lua/snippet_read_prop.lua"),
-                name = prop.name.as_str(),
-                var = lua_var_name(&prop.name),
+                "{{ name = \"{}\", value = \"{}\" }}",
+                prop.name.as_str(),
+                prop.value.as_str()
             )
         })
-        .collect()
-}
+        .collect();
 
-/// Generate Lua code to rollback a slice of properties.
-///
-/// Used for partial rollback when a property set fails.
-fn build_partial_rollback_lua(properties: &[UserProperty], indent: &str) -> String {
-    properties
-        .iter()
-        .map(|prop| {
-            format!(
-                include_str!("lua/snippet_rollback_prop.lua"),
-                indent = indent,
-                name = prop.name.as_str(),
-            )
-        })
-        .collect()
-}
-
-/// Generate Lua code to set properties with partial rollback on failure.
-///
-/// Each property set includes rollback code for all properties set before it.
-fn build_set_properties_lua(properties: &[UserProperty]) -> String {
-    properties
-        .iter()
-        .enumerate()
-        .map(|(i, prop)| {
-            let rollback_already_set = if i == 0 {
-                "    -- No properties set yet, nothing to rollback".to_string()
-            } else {
-                build_partial_rollback_lua(&properties[..i], "    ")
-            };
-
-            format!(
-                include_str!("lua/snippet_set_prop.lua"),
-                name = prop.name.as_str(),
-                value = prop.value.as_str(),
-                rollback_already_set = rollback_already_set,
-            )
-        })
-        .collect()
-}
-
-/// Generate Lua code to rollback all properties.
-///
-/// Used when the key change fails after all properties have been set.
-fn build_rollback_lua(properties: &[UserProperty]) -> String {
-    build_partial_rollback_lua(properties, "    ")
+    format!("{{\n    {}\n}}", entries.join(",\n    "))
 }
 
 // =============================================================================
@@ -212,20 +161,13 @@ fn generate_change_key_lua(
         );
     }
 
-    // Build property handling sections
-    let read_properties_code = build_read_properties_lua(properties);
-    let set_properties_code = build_set_properties_lua(properties);
-    let rollback_code = build_rollback_lua(properties);
-
     format!(
         include_str!("lua/change_key_with_props.lua"),
         dataset = dataset,
         hex_key = hex_key,
         success_marker = success_marker,
         error_marker = error_marker,
-        read_properties_code = read_properties_code,
-        set_properties_code = set_properties_code,
-        rollback_code = rollback_code,
+        properties_lua = properties_to_lua_table(properties),
     )
 }
 

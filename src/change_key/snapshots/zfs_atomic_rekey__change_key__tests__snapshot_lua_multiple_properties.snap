@@ -9,7 +9,12 @@ local dataset = "rpool/encrypted/data"
 local new_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 local SUCCESS = "__zfs_op_success__"
 local ERROR = "__zfs_op_error__"
-local err
+
+local props = {
+    { name = "oxide:epoch", value = "42" },
+    { name = "oxide:key_id", value = "key-abc-123" },
+    { name = "oxide:rotated_at", value = "2024-01-15T12:00:00Z" }
+}
 
 -- Verify dataset exists
 if not zfs.exists(dataset) then
@@ -20,74 +25,36 @@ end
 
 -- Phase 1: Read current property values for potential rollback
 local saved_props = {}
-
--- Read current value of oxide:epoch
-local val_oxide_epoch = zfs.get_prop(dataset, "oxide:epoch")
-if val_oxide_epoch ~= "-" then
-    saved_props["oxide:epoch"] = val_oxide_epoch
-end
-
--- Read current value of oxide:key_id
-local val_oxide_key_id = zfs.get_prop(dataset, "oxide:key_id")
-if val_oxide_key_id ~= "-" then
-    saved_props["oxide:key_id"] = val_oxide_key_id
-end
-
--- Read current value of oxide:rotated_at
-local val_oxide_rotated_at = zfs.get_prop(dataset, "oxide:rotated_at")
-if val_oxide_rotated_at ~= "-" then
-    saved_props["oxide:rotated_at"] = val_oxide_rotated_at
+for _, prop in ipairs(props) do
+    local val = zfs.get_prop(dataset, prop.name)
+    if val ~= "-" then
+        saved_props[prop.name] = val
+    end
 end
 
 -- Phase 2: Set all properties to new values
-
--- Set property: oxide:epoch
-err = zfs.sync.set_prop(dataset, "oxide:epoch", "42")
-if err ~= 0 then
-    -- Rollback properties set so far (best effort)
-    -- No properties set yet, nothing to rollback
-    return {{ [ERROR] = "Failed to set oxide:epoch", error_code = err }}
-end
-
--- Set property: oxide:key_id
-err = zfs.sync.set_prop(dataset, "oxide:key_id", "key-abc-123")
-if err ~= 0 then
-    -- Rollback properties set so far (best effort)
-    if saved_props["oxide:epoch"] then
-        zfs.sync.set_prop(dataset, "oxide:epoch", saved_props["oxide:epoch"])
+for i, prop in ipairs(props) do
+    local err = zfs.sync.set_prop(dataset, prop.name, prop.value)
+    if err ~= 0 then
+        -- Rollback properties set so far (best effort)
+        for j = 1, i - 1 do
+            if saved_props[props[j].name] then
+                zfs.sync.set_prop(dataset, props[j].name, saved_props[props[j].name])
+            end
+        end
+        return { [ERROR] = "Failed to set " .. prop.name, error_code = err }
     end
-
-    return {{ [ERROR] = "Failed to set oxide:key_id", error_code = err }}
-end
-
--- Set property: oxide:rotated_at
-err = zfs.sync.set_prop(dataset, "oxide:rotated_at", "2024-01-15T12:00:00Z")
-if err ~= 0 then
-    -- Rollback properties set so far (best effort)
-    if saved_props["oxide:epoch"] then
-        zfs.sync.set_prop(dataset, "oxide:epoch", saved_props["oxide:epoch"])
-    end
-    if saved_props["oxide:key_id"] then
-        zfs.sync.set_prop(dataset, "oxide:key_id", saved_props["oxide:key_id"])
-    end
-
-    return {{ [ERROR] = "Failed to set oxide:rotated_at", error_code = err }}
 end
 
 -- Phase 3: Change the encryption key (point of no return)
-err = zfs.sync.change_key(dataset, new_key, "hex")
+local err = zfs.sync.change_key(dataset, new_key, "hex")
 if err ~= 0 then
     -- Key change failed - rollback all properties (best effort)
-    if saved_props["oxide:epoch"] then
-        zfs.sync.set_prop(dataset, "oxide:epoch", saved_props["oxide:epoch"])
+    for _, prop in ipairs(props) do
+        if saved_props[prop.name] then
+            zfs.sync.set_prop(dataset, prop.name, saved_props[prop.name])
+        end
     end
-    if saved_props["oxide:key_id"] then
-        zfs.sync.set_prop(dataset, "oxide:key_id", saved_props["oxide:key_id"])
-    end
-    if saved_props["oxide:rotated_at"] then
-        zfs.sync.set_prop(dataset, "oxide:rotated_at", saved_props["oxide:rotated_at"])
-    end
-
     return {
         [ERROR] = "Failed to change key",
         error_code = err

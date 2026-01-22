@@ -1,0 +1,356 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Shared test utilities for ZFS integration tests.
+//!
+//! This module contains common helpers used by both `integration_zfs.rs`
+//! and `crash_simulation.rs` to avoid code duplication.
+
+use std::error::Error;
+use std::process::Command;
+
+use tempfile::TempDir;
+use zfs_atomic_rekey::{DatasetName, EncryptionKey};
+
+/// Integration test harness that creates a temporary ZFS pool.
+///
+/// The pool is automatically destroyed when dropped.
+pub struct TestPool {
+    name: String,
+    _backing_dir: TempDir,
+}
+
+impl TestPool {
+    /// Create a new test pool with a unique name.
+    pub async fn create() -> Result<Self, Box<dyn Error>> {
+        Self::create_with_prefix("zfstest").await
+    }
+
+    /// Create a new test pool with a custom prefix.
+    pub async fn create_with_prefix(prefix: &str) -> Result<Self, Box<dyn Error>> {
+        let backing_dir = TempDir::new()?;
+        let backing_file = backing_dir.path().join("test_pool.img");
+
+        // Use timestamp, pid, and random suffix for uniqueness
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        let random: u32 = rand::random();
+        let name = format!("{}_{}_{:x}_{:x}", prefix, timestamp, pid, random);
+
+        // Create a sparse file for the pool (1GB virtual size)
+        let output = Command::new("truncate")
+            .args(["-s", "1G", backing_file.to_str().unwrap()])
+            .output()?;
+
+        if !output.status.success() {
+            return Err(format!(
+                "Failed to create backing file: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+
+        // Create the pool
+        let output = Command::new("pfexec")
+            .args([
+                "zpool",
+                "create",
+                "-f",
+                &name,
+                backing_file.to_str().unwrap(),
+            ])
+            .output()?;
+
+        if !output.status.success() {
+            return Err(format!(
+                "Failed to create pool: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+
+        Ok(Self {
+            name,
+            _backing_dir: backing_dir,
+        })
+    }
+
+    /// Get the pool name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for TestPool {
+    fn drop(&mut self) {
+        // Destroy the pool (ignore errors)
+        let _ = Command::new("pfexec")
+            .args(["zpool", "destroy", "-f", &self.name])
+            .output();
+
+        // The backing file and directory will be cleaned up by TempDir
+    }
+}
+
+/// Create an encrypted dataset manually via zfs command.
+pub fn zfs_create_encrypted(dataset: &DatasetName, key: &EncryptionKey) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new("pfexec")
+        .args([
+            "zfs",
+            "create",
+            "-o",
+            "encryption=aes-256-gcm",
+            "-o",
+            "keyformat=hex",
+            "-o",
+            "keylocation=prompt",
+            dataset.as_str(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn zfs create: {}", e))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let hex_key = hex::encode(key.expose_secret());
+        writeln!(stdin, "{}", hex_key).map_err(|e| format!("Failed to write key: {}", e))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed to wait: {}", e))?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "zfs create failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Helper to get a user property value from a dataset.
+pub fn zfs_get_property(dataset: &DatasetName, name: &str) -> Result<String, String> {
+    let output = Command::new("pfexec")
+        .args(["zfs", "get", "-H", "-o", "value", name, dataset.as_str()])
+        .output()
+        .map_err(|e| format!("Failed to run 'zfs get': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "'zfs get {} {}' failed: {}",
+            name,
+            dataset.as_str(),
+            stderr.trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Helper to set a user property on a dataset.
+pub fn zfs_set_property(dataset: &DatasetName, name: &str, value: &str) -> Result<(), String> {
+    let output = Command::new("pfexec")
+        .args(["zfs", "set", &format!("{}={}", name, value), dataset.as_str()])
+        .output()
+        .map_err(|e| format!("Failed to run 'zfs set': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "'zfs set {} {}' failed: {}",
+            name,
+            dataset.as_str(),
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Helper to unmount a dataset.
+pub fn zfs_unmount(dataset: &DatasetName) -> Result<(), String> {
+    let output = Command::new("pfexec")
+        .args(["zfs", "unmount", dataset.as_str()])
+        .output()
+        .map_err(|e| format!("Failed to run 'zfs unmount': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // Ignore "not mounted" errors
+        if !stderr.contains("not currently mounted") {
+            return Err(format!(
+                "'zfs unmount {}' failed: {}",
+                dataset.as_str(),
+                stderr.trim()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Helper to unload an encryption key from a dataset.
+pub fn zfs_unload_key(dataset: &DatasetName) -> Result<(), String> {
+    // First unmount the dataset (required before unloading key)
+    zfs_unmount(dataset)?;
+
+    let output = Command::new("pfexec")
+        .args(["zfs", "unload-key", dataset.as_str()])
+        .output()
+        .map_err(|e| format!("Failed to run 'zfs unload-key': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "'zfs unload-key {}' failed: {}",
+            dataset.as_str(),
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Helper to load an encryption key for a dataset.
+///
+/// Returns `Ok(())` if the key was successfully loaded, `Err` if the key was wrong
+/// or the operation failed.
+pub fn zfs_load_key(dataset: &DatasetName, key: &EncryptionKey) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new("pfexec")
+        .args(["zfs", "load-key", "-L", "prompt", dataset.as_str()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn 'zfs load-key': {}", e))?;
+
+    // Write the hex-encoded key to stdin
+    if let Some(mut stdin) = child.stdin.take() {
+        let hex_key = hex::encode(key.expose_secret());
+        stdin
+            .write_all(hex_key.as_bytes())
+            .map_err(|e| format!("Failed to write key to stdin: {}", e))?;
+        stdin
+            .write_all(b"\n")
+            .map_err(|e| format!("Failed to write newline to stdin: {}", e))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed to wait for 'zfs load-key': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "'zfs load-key {}' failed: {}",
+            dataset.as_str(),
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Helper to mount a dataset.
+pub fn zfs_mount(dataset: &DatasetName) -> Result<(), String> {
+    let output = Command::new("pfexec")
+        .args(["zfs", "mount", dataset.as_str()])
+        .output()
+        .map_err(|e| format!("Failed to run 'zfs mount': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // Ignore "already mounted" errors
+        if !stderr.contains("already mounted") {
+            return Err(format!(
+                "'zfs mount {}' failed: {}",
+                dataset.as_str(),
+                stderr.trim()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Helper to check if a dataset has a specific property value.
+///
+/// Returns `Ok(true)` if property matches, `Ok(false)` if it doesn't match,
+/// or `Err` if the zfs command fails (e.g., dataset doesn't exist).
+pub fn dataset_has_property(
+    dataset: &DatasetName,
+    property: &str,
+    expected_value: &str,
+) -> Result<bool, String> {
+    let output = Command::new("pfexec")
+        .args(["zfs", "get", "-H", "-o", "value", property, dataset.as_str()])
+        .output()
+        .map_err(|e| format!("Failed to run 'zfs get': {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "'zfs get {} {}' failed: {}",
+            property,
+            dataset.as_str(),
+            stderr.trim()
+        ));
+    }
+
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(value == expected_value)
+}
+
+/// List all datasets in a pool.
+pub fn list_datasets(pool: &str) -> Vec<String> {
+    Command::new("pfexec")
+        .args(["zfs", "list", "-H", "-r", "-o", "name", pool])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Execute a raw Lua channel program against a pool.
+pub fn execute_channel_program(pool: &str, lua_script: &str) -> Result<String, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new("pfexec")
+        .args(["zfs", "program", pool, "/dev/stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn zfs program: {}", e))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(lua_script.as_bytes())
+            .map_err(|e| format!("Failed to write script: {}", e))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed to wait: {}", e))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+
+    if !output.status.success() {
+        return Err(format!("zfs program failed: {}\nstderr: {}", stdout, stderr));
+    }
+
+    Ok(stdout)
+}

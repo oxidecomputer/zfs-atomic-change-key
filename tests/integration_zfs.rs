@@ -11,271 +11,60 @@
 //!
 //! Run with: `cargo test --ignored`
 
-use std::error::Error;
+mod common;
+
 use std::process::Command;
 
-use tempfile::TempDir;
-use zfs_atomic_rekey::{
-    change_key_with_properties, DatasetName, EncryptionKey, PropertyName,
-    PropertyValue, UserProperty,
+use common::{
+    dataset_has_property, execute_channel_program, zfs_create_encrypted, zfs_get_property,
+    zfs_load_key, zfs_mount, zfs_set_property, zfs_unload_key, TestPool,
 };
-
-/// Integration test harness that creates a temporary ZFS pool.
-///
-/// The pool is automatically destroyed when dropped.
-struct TestPool {
-    name: String,
-    _backing_dir: TempDir,
-}
-
-impl TestPool {
-    /// Create a new test pool with a unique name.
-    async fn create() -> Result<Self, Box<dyn Error>> {
-        let backing_dir = TempDir::new()?;
-        let backing_file = backing_dir.path().join("test_pool.img");
-
-        // Use timestamp, pid, and random suffix for uniqueness
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let pid = std::process::id();
-        let random: u32 = rand::random();
-        let name = format!("zfstest_{}_{:x}_{:x}", timestamp, pid, random);
-
-        // Create a sparse file for the pool (1GB virtual size)
-        let output = Command::new("truncate")
-            .args(["-s", "1G", backing_file.to_str().unwrap()])
-            .output()?;
-
-        if !output.status.success() {
-            return Err(format!(
-                "Failed to create backing file: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .into());
-        }
-
-        // Create the pool
-        let output = Command::new("pfexec")
-            .args([
-                "zpool",
-                "create",
-                "-f",
-                &name,
-                backing_file.to_str().unwrap(),
-            ])
-            .output()?;
-
-        if !output.status.success() {
-            return Err(format!(
-                "Failed to create pool: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .into());
-        }
-
-        Ok(Self {
-            name,
-            _backing_dir: backing_dir,
-        })
-    }
-
-    /// Get the pool name.
-    fn name(&self) -> &str {
-        &self.name
-    }
-}
-
-impl Drop for TestPool {
-    fn drop(&mut self) {
-        // Destroy the pool (ignore errors)
-        let _ = Command::new("pfexec")
-            .args(["zpool", "destroy", "-f", &self.name])
-            .output();
-
-        // The backing file and directory will be cleaned up by TempDir
-    }
-}
-
-/// Create an encrypted dataset manually via zfs command.
-fn zfs_create_encrypted(dataset: &DatasetName, key: &EncryptionKey) -> Result<(), String> {
-    use std::io::Write;
-    use std::process::Stdio;
-
-    let mut child = Command::new("pfexec")
-        .args([
-            "zfs",
-            "create",
-            "-o",
-            "encryption=aes-256-gcm",
-            "-o",
-            "keyformat=hex",
-            "-o",
-            "keylocation=prompt",
-            dataset.as_str(),
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn zfs create: {}", e))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let hex_key = hex::encode(key.expose_secret());
-        writeln!(stdin, "{}", hex_key).map_err(|e| format!("Failed to write key: {}", e))?;
-    }
-
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed to wait: {}", e))?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "zfs create failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(())
-}
-
-/// Helper to check if a dataset has a specific property value.
-///
-/// Returns `Ok(true)` if property matches, `Ok(false)` if it doesn't match,
-/// or `Err` if the zfs command fails (e.g., dataset doesn't exist).
-fn dataset_has_property(
-    dataset: &DatasetName,
-    property: &str,
-    expected_value: &str,
-) -> Result<bool, String> {
-    let output = Command::new("pfexec")
-        .args(["zfs", "get", "-H", "-o", "value", property, dataset.as_str()])
-        .output()
-        .map_err(|e| format!("Failed to run 'zfs get': {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "'zfs get {} {}' failed: {}",
-            property,
-            dataset.as_str(),
-            stderr.trim()
-        ));
-    }
-
-    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    Ok(value == expected_value)
-}
-
-/// Helper to unmount a dataset.
-fn zfs_unmount(dataset: &DatasetName) -> Result<(), String> {
-    let output = Command::new("pfexec")
-        .args(["zfs", "unmount", dataset.as_str()])
-        .output()
-        .map_err(|e| format!("Failed to run 'zfs unmount': {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // Ignore "not mounted" errors
-        if !stderr.contains("not currently mounted") {
-            return Err(format!(
-                "'zfs unmount {}' failed: {}",
-                dataset.as_str(),
-                stderr.trim()
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Helper to unload an encryption key from a dataset.
-fn zfs_unload_key(dataset: &DatasetName) -> Result<(), String> {
-    // First unmount the dataset (required before unloading key)
-    zfs_unmount(dataset)?;
-
-    let output = Command::new("pfexec")
-        .args(["zfs", "unload-key", dataset.as_str()])
-        .output()
-        .map_err(|e| format!("Failed to run 'zfs unload-key': {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "'zfs unload-key {}' failed: {}",
-            dataset.as_str(),
-            stderr.trim()
-        ));
-    }
-    Ok(())
-}
-
-/// Helper to load an encryption key for a dataset.
-///
-/// Returns `Ok(())` if the key was successfully loaded, `Err` if the key was wrong
-/// or the operation failed.
-fn zfs_load_key(dataset: &DatasetName, key: &EncryptionKey) -> Result<(), String> {
-    use std::io::Write;
-    use std::process::Stdio;
-
-    let mut child = Command::new("pfexec")
-        .args(["zfs", "load-key", "-L", "prompt", dataset.as_str()])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn 'zfs load-key': {}", e))?;
-
-    // Write the hex-encoded key to stdin
-    if let Some(mut stdin) = child.stdin.take() {
-        let hex_key = hex::encode(key.expose_secret());
-        stdin
-            .write_all(hex_key.as_bytes())
-            .map_err(|e| format!("Failed to write key to stdin: {}", e))?;
-        stdin
-            .write_all(b"\n")
-            .map_err(|e| format!("Failed to write newline to stdin: {}", e))?;
-    }
-
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed to wait for 'zfs load-key': {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "'zfs load-key {}' failed: {}",
-            dataset.as_str(),
-            stderr.trim()
-        ));
-    }
-    Ok(())
-}
-
-/// Helper to mount a dataset.
-fn zfs_mount(dataset: &DatasetName) -> Result<(), String> {
-    let output = Command::new("pfexec")
-        .args(["zfs", "mount", dataset.as_str()])
-        .output()
-        .map_err(|e| format!("Failed to run 'zfs mount': {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // Ignore "already mounted" errors
-        if !stderr.contains("already mounted") {
-            return Err(format!(
-                "'zfs mount {}' failed: {}",
-                dataset.as_str(),
-                stderr.trim()
-            ));
-        }
-    }
-    Ok(())
-}
+use zfs_atomic_rekey::{change_key_with_properties, DatasetName, EncryptionKey};
 
 // ============================================================================
 // Happy Path Tests
 // ============================================================================
 
+/// Test key-only change (no properties) using the direct `zfs change-key` path.
+///
+/// This verifies the optimized code path that bypasses channel programs when
+/// no properties need to be updated atomically with the key change.
+#[tokio::test]
+#[ignore]
+async fn test_change_key_only_no_properties_e2e() {
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+    let dataset = DatasetName::new(&format!("{}/key_only", pool.name())).unwrap();
+    let key1 = EncryptionKey::from_bytes([0x11; 32]);
+    let key2 = EncryptionKey::from_bytes([0x22; 32]);
+
+    // Create dataset with initial key
+    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+
+    // Change key WITHOUT any properties (uses direct zfs change-key path)
+    change_key_with_properties::<[(&'static str, &str); 0], &str>(&dataset, &key2, [])
+        .await
+        .expect("Failed to change key");
+
+    // CRITICAL: Verify key rotation actually worked
+    zfs_unload_key(&dataset).expect("Failed to unload key after rotation");
+
+    // Old key should FAIL
+    let old_key_result = zfs_load_key(&dataset, &key1);
+    assert!(
+        old_key_result.is_err(),
+        "Old key must NOT work after rotation, but it succeeded!"
+    );
+
+    // New key should SUCCEED
+    zfs_load_key(&dataset, &key2).expect("New key must work after rotation");
+
+    // And we should be able to mount
+    zfs_mount(&dataset).expect("Should be able to mount with new key loaded");
+}
+
+/// Test key change with properties using the channel program path.
+///
+/// This verifies the atomic key change and property update functionality.
 #[tokio::test]
 #[ignore]
 async fn test_change_key_with_properties_e2e() {
@@ -288,20 +77,12 @@ async fn test_change_key_with_properties_e2e() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Change key with new properties
-    let new_properties = vec![
-        UserProperty::new(
-            PropertyName::new("myapp:key_version"),
-            PropertyValue::new("2").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("myapp:rotated_at"),
-            PropertyValue::new("2024-02-01").unwrap(),
-        ),
-    ];
-
-    change_key_with_properties(&dataset, &key2, &new_properties)
-        .await
-        .expect("Failed to change key");
+    change_key_with_properties(&dataset, &key2, [
+        ("myapp:key_version", "2"),
+        ("myapp:rotated_at", "2024-02-01"),
+    ])
+    .await
+    .expect("Failed to change key");
 
     // Verify properties updated
     assert!(
@@ -333,46 +114,6 @@ async fn test_change_key_with_properties_e2e() {
     zfs_mount(&dataset).expect("Should be able to mount with new key loaded");
 }
 
-#[tokio::test]
-#[ignore]
-async fn test_change_key_with_epoch_property_e2e() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/epoch_test", pool.name())).unwrap();
-    let key1 = EncryptionKey::from_bytes([0xCC; 32]);
-    let key2 = EncryptionKey::from_bytes([0xDD; 32]);
-
-    // Create dataset using zfs command
-    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
-
-    // Change key and update epoch using change_key_with_properties
-    let properties = vec![UserProperty::new(
-        PropertyName::new("oxide:epoch"),
-        PropertyValue::new("2").unwrap(),
-    )];
-    change_key_with_properties(&dataset, &key2, &properties)
-        .await
-        .expect("Failed to change key with epoch");
-
-    assert!(
-        dataset_has_property(&dataset, "oxide:epoch", "2").expect("zfs get oxide:epoch failed"),
-        "Dataset should have oxide:epoch=2 after key change"
-    );
-
-    // CRITICAL: Verify key rotation actually worked
-    zfs_unload_key(&dataset).expect("Failed to unload key");
-
-    // Old key should FAIL
-    let old_key_result = zfs_load_key(&dataset, &key1);
-    assert!(
-        old_key_result.is_err(),
-        "Old key must NOT work after epoch rotation, but it succeeded!"
-    );
-
-    // New key should SUCCEED
-    zfs_load_key(&dataset, &key2).expect("New key must work after epoch rotation");
-    zfs_mount(&dataset).expect("Should be able to mount with new key loaded");
-}
-
 // ============================================================================
 // Error Handling Tests
 // ============================================================================
@@ -384,9 +125,16 @@ async fn test_change_key_nonexistent_dataset_fails() {
     let dataset = DatasetName::new(&format!("{}/nonexistent_xyz", pool.name())).unwrap();
     let key = EncryptionKey::from_bytes([0; 32]);
 
-    let result = change_key_with_properties(&dataset, &key, &[]).await;
+    let result =
+        change_key_with_properties::<[(&'static str, &str); 0], &str>(&dataset, &key, []).await;
 
-    assert!(result.is_err());
+    let err = result.expect_err("Should fail on nonexistent dataset");
+    let err_msg = err.to_string();
+    assert!(
+        err_msg.contains("nonexistent_xyz"),
+        "Error should contain dataset name for debugging: {}",
+        err_msg
+    );
 }
 
 #[tokio::test]
@@ -407,60 +155,33 @@ async fn test_change_key_on_unencrypted_dataset_fails() {
     let dataset = DatasetName::new(&dataset_name).unwrap();
     let key = EncryptionKey::from_bytes([0; 32]);
 
-    let result = change_key_with_properties(&dataset, &key, &[]).await;
+    let result =
+        change_key_with_properties::<[(&'static str, &str); 0], &str>(&dataset, &key, []).await;
 
-    assert!(result.is_err());
+    let err = result.expect_err("Should fail on unencrypted dataset");
+    let err_msg = err.to_string();
+    assert!(
+        err_msg.contains("unencrypted"),
+        "Error should contain dataset name for debugging: {}",
+        err_msg
+    );
 }
 
 // ============================================================================
-// Atomicity Tests - Verify Rollback on Failure
+// ZFS Channel Program Behavior Documentation
 // ============================================================================
 
-/// Execute a raw Lua channel program to test atomicity.
-fn execute_channel_program(pool: &str, lua_script: &str) -> Result<String, String> {
-    use std::io::Write;
-    use std::process::Stdio;
-
-    let mut child = Command::new("pfexec")
-        .args(["zfs", "program", pool, "/dev/stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn zfs program: {}", e))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(lua_script.as_bytes())
-            .map_err(|e| format!("Failed to write script: {}", e))?;
-    }
-
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed to wait: {}", e))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-
-    if !output.status.success() {
-        return Err(format!("zfs program failed: {}\nstderr: {}", stdout, stderr));
-    }
-
-    Ok(stdout)
-}
-
-/// Test channel program behavior: sync operations commit within the same txg,
-/// but Lua errors after a sync operation do NOT roll back previous syncs.
+/// **ZFS BEHAVIOR DOCUMENTATION TEST**
 ///
-/// This test documents an important limitation: ZFS channel programs provide
-/// atomicity for *individual* sync operations, but multiple sync operations
-/// within a script are NOT rolled back as a unit if the script fails later.
+/// This test documents an important ZFS channel program behavior, NOT library behavior.
+/// It uses hand-written Lua to demonstrate that sync operations commit immediately
+/// within channel programs - Lua errors after a sync operation do NOT roll back.
 ///
-/// Our library handles this by ensuring the script never errors after the
-/// key change - we always check error codes and return properly.
+/// Our library handles this by ensuring scripts never error after the key change -
+/// we always check error codes and return properly rather than throwing Lua errors.
 #[tokio::test]
 #[ignore]
-async fn test_channel_program_behavior_sync_commits_immediately() {
+async fn test_zfs_sync_commits_immediately() {
     let pool = TestPool::create().await.expect("Failed to create test pool");
     let dataset = DatasetName::new(&format!("{}/txg_test", pool.name())).unwrap();
     let original_key = EncryptionKey::from_bytes([0x11; 32]);
@@ -505,7 +226,7 @@ return {{ success = true }}
     // The property WAS set (sync operations commit immediately)
     let marker_result = dataset_has_property(&dataset, "test:marker", "key_changed");
     assert!(
-        marker_result.is_ok() && marker_result.unwrap() == true,
+        marker_result.is_ok() && marker_result.unwrap(),
         "Sync operations commit immediately - property should be set"
     );
 
@@ -524,93 +245,9 @@ return {{ success = true }}
     zfs_mount(&dataset).expect("Failed to mount");
 }
 
-/// Test that our library's Lua script structure ensures atomicity by never
-/// erroring after the key change succeeds. All operations either succeed
-/// together or the script returns an error before any changes.
-#[tokio::test]
-#[ignore]
-async fn test_library_lua_script_atomicity() {
-    let pool = TestPool::create().await.expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/lib_atomicity_test", pool.name())).unwrap();
-    let original_key = EncryptionKey::from_bytes([0x33; 32]);
-    let new_key = EncryptionKey::from_bytes([0x44; 32]);
-
-    // Create dataset with original key
-    zfs_create_encrypted(&dataset, &original_key).expect("Failed to create dataset");
-
-    // Try to check a nonexistent dataset within the SAME pool - this fails BEFORE key change
-    // Note: zfs.exists() only works for datasets within the target pool
-    let nonexistent_dataset = format!("{}/nonexistent_xyz", pool.name());
-    let script_fails_before_key_change = format!(
-        r#"
-local dataset = "{nonexistent_dataset}"
-local new_key = "{new_key}"
-
--- This check fails before any changes (dataset doesn't exist)
-if not zfs.exists(dataset) then
-    return {{ __zfs_op_error__ = "Dataset does not exist: " .. dataset }}
-end
-
--- This would never run
-zfs.sync.change_key(dataset, new_key, "hex")
-return {{ __zfs_op_success__ = true }}
-"#,
-        nonexistent_dataset = nonexistent_dataset,
-        new_key = hex::encode(new_key.expose_secret()),
-    );
-
-    // Execute - the script returns a table with error, so it "succeeds" at execution
-    let result = execute_channel_program(pool.name(), &script_fails_before_key_change);
-    assert!(result.is_ok(), "Script should execute successfully");
-    assert!(result.unwrap().contains("__zfs_op_error__"), "Should contain error marker");
-
-    // Original key still works - no changes were made
-    zfs_unload_key(&dataset).expect("Failed to unload key");
-    zfs_load_key(&dataset, &original_key).expect("Original key should work - no changes made");
-    zfs_mount(&dataset).expect("Failed to mount");
-}
-
 // ============================================================================
 // Rollback Tests - Verify Application-Level Rollback
 // ============================================================================
-
-/// Helper to set a user property on a dataset.
-fn zfs_set_property(dataset: &DatasetName, name: &str, value: &str) -> Result<(), String> {
-    let output = Command::new("pfexec")
-        .args(["zfs", "set", &format!("{}={}", name, value), dataset.as_str()])
-        .output()
-        .map_err(|e| format!("Failed to run 'zfs set': {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "'zfs set {} {}' failed: {}",
-            name,
-            dataset.as_str(),
-            stderr.trim()
-        ));
-    }
-    Ok(())
-}
-
-/// Helper to get a user property value from a dataset.
-fn zfs_get_property(dataset: &DatasetName, name: &str) -> Result<String, String> {
-    let output = Command::new("pfexec")
-        .args(["zfs", "get", "-H", "-o", "value", name, dataset.as_str()])
-        .output()
-        .map_err(|e| format!("Failed to run 'zfs get': {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "'zfs get {} {}' failed: {}",
-            name,
-            dataset.as_str(),
-            stderr.trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
 
 /// Test that when key change fails (on an unencrypted dataset), properties are rolled back.
 ///
@@ -632,29 +269,30 @@ async fn test_key_change_failure_rolls_back_properties() {
 
     let dataset = DatasetName::new(&dataset_name).unwrap();
 
-    // Set an initial property value
-    zfs_set_property(&dataset, "oxide:epoch", "1").expect("Failed to set initial property");
+    // Set initial property with distinctive value
+    zfs_set_property(&dataset, "oxide:epoch", "original_epoch_abc123")
+        .expect("Failed to set initial property");
 
     // Verify initial value
     let initial_value = zfs_get_property(&dataset, "oxide:epoch").expect("Failed to get property");
-    assert_eq!(initial_value, "1", "Initial value should be 1");
+    assert_eq!(
+        initial_value, "original_epoch_abc123",
+        "Initial value should be set correctly"
+    );
 
     // Try to change key with a new epoch - this should fail because dataset is unencrypted
     let key = EncryptionKey::from_bytes([0xAA; 32]);
-    let properties = vec![UserProperty::new(
-        PropertyName::new("oxide:epoch"),
-        PropertyValue::new("999").unwrap(),
-    )];
-    let result = change_key_with_properties(&dataset, &key, &properties).await;
+    let result =
+        change_key_with_properties(&dataset, &key, [("oxide:epoch", "new_epoch_xyz789")]).await;
 
     // The operation should fail
     assert!(result.is_err(), "Key change should fail on unencrypted dataset");
 
-    // The property should be rolled back to the original value
+    // The property should be rolled back to the exact original value
     let final_value = zfs_get_property(&dataset, "oxide:epoch").expect("Failed to get property");
     assert_eq!(
-        final_value, "1",
-        "Property should be rolled back to original value after key change failure"
+        final_value, "original_epoch_abc123",
+        "Property must be rolled back to exact original value after key change failure"
     );
 }
 
@@ -674,107 +312,87 @@ async fn test_key_change_failure_rolls_back_multiple_properties() {
 
     let dataset = DatasetName::new(&dataset_name).unwrap();
 
-    // Set initial property values
-    zfs_set_property(&dataset, "oxide:epoch", "1").expect("Failed to set epoch");
-    zfs_set_property(&dataset, "oxide:version", "old").expect("Failed to set version");
+    // Set initial property values with distinctive values
+    zfs_set_property(&dataset, "oxide:epoch", "original_epoch_multi_111")
+        .expect("Failed to set epoch");
+    zfs_set_property(&dataset, "oxide:version", "original_version_multi_222")
+        .expect("Failed to set version");
 
     // Verify initial values
     assert_eq!(
         zfs_get_property(&dataset, "oxide:epoch").unwrap(),
-        "1"
+        "original_epoch_multi_111"
     );
     assert_eq!(
         zfs_get_property(&dataset, "oxide:version").unwrap(),
-        "old"
+        "original_version_multi_222"
     );
 
     // Try to change key with new properties
     let key = EncryptionKey::from_bytes([0xBB; 32]);
-    let properties = vec![
-        UserProperty::new(
-            PropertyName::new("oxide:epoch"),
-            PropertyValue::new("999").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:version"),
-            PropertyValue::new("new").unwrap(),
-        ),
-    ];
-
-    let result = change_key_with_properties(&dataset, &key, &properties).await;
+    let result = change_key_with_properties(&dataset, &key, [
+        ("oxide:epoch", "new_epoch_multi_999"),
+        ("oxide:version", "new_version_multi_888"),
+    ])
+    .await;
 
     // The operation should fail
     assert!(result.is_err(), "Key change should fail on unencrypted dataset");
 
-    // Both properties should be rolled back to original values
+    // Both properties should be rolled back to exact original values
     assert_eq!(
         zfs_get_property(&dataset, "oxide:epoch").unwrap(),
-        "1",
-        "epoch should be rolled back"
+        "original_epoch_multi_111",
+        "epoch must be rolled back to exact original value"
     );
     assert_eq!(
         zfs_get_property(&dataset, "oxide:version").unwrap(),
-        "old",
-        "version should be rolled back"
+        "original_version_multi_222",
+        "version must be rolled back to exact original value"
     );
 }
 
-/// Test successful key change with properties (happy path with new operation order).
+/// Test that rollback correctly unsets (removes) properties that didn't exist before.
 ///
-/// This verifies that when everything succeeds, properties are set and the key
-/// is changed in the correct order (properties first, then key).
+/// This tests the edge case where a property is newly created during the operation,
+/// then needs to be rolled back. The rollback should restore the property to unset
+/// state ("-" in ZFS terminology), not to some default value.
 #[tokio::test]
 #[ignore]
-async fn test_successful_key_change_with_rollback_logic() {
+async fn test_rollback_unsets_newly_created_properties() {
     let pool = TestPool::create().await.expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/success_rollback", pool.name())).unwrap();
-    let key1 = EncryptionKey::from_bytes([0xCC; 32]);
-    let key2 = EncryptionKey::from_bytes([0xDD; 32]);
 
-    // Create encrypted dataset with initial key
-    zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
+    // Create an UNENCRYPTED dataset - key change will fail on this
+    let dataset_name = format!("{}/new_prop_rollback", pool.name());
+    let output = Command::new("pfexec")
+        .args(["zfs", "create", &dataset_name])
+        .output()
+        .expect("Failed to run zfs create");
+    assert!(output.status.success(), "Failed to create unencrypted dataset");
 
-    // Set initial property
-    zfs_set_property(&dataset, "oxide:epoch", "1").expect("Failed to set initial epoch");
+    let dataset = DatasetName::new(&dataset_name).unwrap();
 
-    // Change key with new property values
-    let properties = vec![
-        UserProperty::new(
-            PropertyName::new("oxide:epoch"),
-            PropertyValue::new("2").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:timestamp"),
-            PropertyValue::new("2024-01-01").unwrap(),
-        ),
-    ];
-
-    change_key_with_properties(&dataset, &key2, &properties)
-        .await
-        .expect("Key change should succeed");
-
-    // Verify properties are updated
+    // Verify the property does NOT exist (should be "-" for user properties)
+    let initial_value =
+        zfs_get_property(&dataset, "oxide:new_prop").expect("Failed to get property");
     assert_eq!(
-        zfs_get_property(&dataset, "oxide:epoch").unwrap(),
-        "2",
-        "epoch should be updated"
+        initial_value, "-",
+        "Property should not exist initially (ZFS returns '-' for unset user properties)"
     );
+
+    // Try to change key while setting a new property
+    let key = EncryptionKey::from_bytes([0xCC; 32]);
+    let result =
+        change_key_with_properties(&dataset, &key, [("oxide:new_prop", "should_be_rolled_back")])
+            .await;
+
+    // The operation should fail (unencrypted dataset)
+    assert!(result.is_err(), "Key change should fail on unencrypted dataset");
+
+    // The property should be unset again (rolled back to "-")
+    let final_value = zfs_get_property(&dataset, "oxide:new_prop").expect("Failed to get property");
     assert_eq!(
-        zfs_get_property(&dataset, "oxide:timestamp").unwrap(),
-        "2024-01-01",
-        "timestamp should be set"
+        final_value, "-",
+        "Newly created property must be removed (rolled back to unset state) after failure"
     );
-
-    // Verify key was actually changed
-    zfs_unload_key(&dataset).expect("Failed to unload key");
-
-    // Old key should NOT work
-    assert!(
-        zfs_load_key(&dataset, &key1).is_err(),
-        "Old key should not work after rotation"
-    );
-
-    // New key should work
-    zfs_load_key(&dataset, &key2).expect("New key should work");
-    zfs_mount(&dataset).expect("Failed to mount");
 }

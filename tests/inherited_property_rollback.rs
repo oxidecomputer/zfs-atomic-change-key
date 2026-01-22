@@ -389,3 +389,101 @@ async fn test_channel_program_get_prop_returns_source() {
     // - For local property: value = "child_set_this", source = child dataset name
     // - For unset property: value = nil, source = nil
 }
+
+/// Test that setting a property to its inherited value makes it local.
+///
+/// This verifies the expected ZFS behavior: when you explicitly set a property
+/// (via zfs.sync.set_prop) to the same value it already has through inheritance,
+/// the property becomes locally set rather than remaining inherited.
+///
+/// This is NOT a bug - it's expected behavior. The test documents this semantic
+/// so we understand that our atomic operation will "localize" inherited properties
+/// even when setting them to the same value.
+#[tokio::test]
+#[ignore]
+async fn test_setting_inherited_value_makes_property_local() {
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+
+    // Create parent encrypted dataset with a property
+    let parent_name = format!("{}/local_parent", pool.name());
+    let parent = DatasetName::new(&parent_name).unwrap();
+    let parent_key = EncryptionKey::from_bytes([0x33; 32]);
+    zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent dataset");
+
+    // Set a property on the parent
+    zfs_set_property(&parent, "oxide:same_value_test", "the_value")
+        .expect("Failed to set property on parent");
+
+    // Create child encrypted dataset - it will inherit the property
+    let child_name = format!("{}/local_parent/local_child", pool.name());
+    let child = DatasetName::new(&child_name).unwrap();
+    let child_key = EncryptionKey::from_bytes([0x44; 32]);
+    zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
+
+    // Verify child inherits the property initially
+    let (initial_value, initial_source) =
+        zfs_get_property_with_source(&child, "oxide:same_value_test")
+            .expect("Failed to get child property");
+    assert_eq!(initial_value, "the_value", "Child should see inherited value");
+    assert!(
+        initial_source.starts_with("inherited from"),
+        "Child property should be inherited initially, got source: {}",
+        initial_source
+    );
+
+    println!("=== BEFORE KEY CHANGE ===");
+    println!(
+        "Child oxide:same_value_test = '{}' (source: {})",
+        initial_value, initial_source
+    );
+
+    // Now perform a SUCCESSFUL key change that sets the property to the SAME value
+    let new_key_hex = "55".repeat(32); // Valid 32-byte key
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
+        &child_name,
+        &new_key_hex,
+        &[
+            // Set to the SAME value it already has via inheritance
+            ("oxide:same_value_test", "the_value"),
+        ],
+    );
+
+    // Execute the channel program - should succeed
+    let result = execute_channel_program(pool.name(), &script);
+    assert!(result.is_ok(), "Channel program should complete execution");
+    let output = result.unwrap();
+    assert!(
+        output.contains("__zfs_op_success__"),
+        "Operation should succeed: {}",
+        output
+    );
+
+    // After successful operation, the property should now be LOCAL (not inherited)
+    // even though the value is the same
+    let (final_value, final_source) =
+        zfs_get_property_with_source(&child, "oxide:same_value_test")
+            .expect("Failed to get child property after key change");
+
+    println!("=== AFTER KEY CHANGE ===");
+    println!(
+        "Child oxide:same_value_test = '{}' (source: {})",
+        final_value, final_source
+    );
+
+    // The value should be the same
+    assert_eq!(
+        final_value, "the_value",
+        "Value should still be 'the_value'"
+    );
+
+    // But now it should be LOCAL, not inherited
+    // This is expected ZFS behavior: set_prop always creates a local property
+    assert_eq!(
+        final_source, "local",
+        "Property should now be local (not inherited) after being explicitly set, \
+         even though it was set to the same value. Got source: {}",
+        final_source
+    );
+}

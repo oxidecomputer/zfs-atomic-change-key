@@ -4,8 +4,10 @@
 
 //! Error types for invalid dataset names.
 
-/// Maximum length for dataset names (ZFS limit is ~256 for component names).
-pub const MAX_DATASET_NAME_LEN: usize = 256;
+/// Maximum length for ZFS dataset names.
+///
+/// ZFS rejects dataset names of 256 characters or more.
+pub const MAX_DATASET_NAME_LEN: usize = 255;
 
 /// Error for invalid dataset names.
 ///

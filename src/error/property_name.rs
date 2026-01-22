@@ -4,8 +4,10 @@
 
 //! Error types for invalid property names.
 
-/// Maximum length for property names.
-pub const MAX_PROPERTY_NAME_LEN: usize = 256;
+/// Maximum length for ZFS user property names.
+///
+/// ZFS rejects property names of 256 characters or more.
+pub const MAX_PROPERTY_NAME_LEN: usize = 255;
 
 /// Error for invalid property names.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]

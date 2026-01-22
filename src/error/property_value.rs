@@ -4,8 +4,10 @@
 
 //! Error types for invalid property values.
 
-/// Maximum length for property values.
-pub const MAX_PROPERTY_VALUE_LEN: usize = 8192;
+/// Maximum length for ZFS user property values.
+///
+/// ZFS rejects property values of 8192 characters or more.
+pub const MAX_PROPERTY_VALUE_LEN: usize = 8191;
 
 /// Error for invalid property values.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]

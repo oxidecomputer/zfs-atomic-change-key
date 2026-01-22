@@ -11,18 +11,12 @@ single transaction group (txg).
 
 ## Motivation
 
-ZFS encryption protects data at rest, but production systems need more than
-just encryption — they need **key lifecycle management**. When rotating keys,
-you typically want to track:
-
-- Which key version is currently active
-- When the key was last rotated
-- Correlation between key versions and your key management system
-
-ZFS provides user properties for storing this metadata, but `zfs change-key`
-can only update encryption-specific properties (`keyformat`, `keylocation`,
-`pbkdf2iters`). Updating custom properties like `myapp:key_epoch` requires a
-separate `zfs set` command, creating a race condition:
+Sometimes, on ZFS, you want to keep track of metadata about the key you're using
+to encrypt a given dataset. ZFS provides user properties for storing this
+metadata, but `zfs change-key` can only update encryption-specific properties
+(`keyformat`, `keylocation`, `pbkdf2iters`) whilst rotating keys. Updating
+custom properties like `myapp:key_epoch` requires a separate `zfs set` command,
+creating a race condition:
 
 ```
 zfs change-key -o keyformat=raw tank/data < /path/to/new.key

@@ -9,6 +9,34 @@ while simultaneously updating user properties (like `oxide:epoch` for key
 versioning). It uses ZFS channel programs to ensure all changes occur within a
 single transaction group (txg).
 
+## Motivation
+
+ZFS encryption protects data at rest, but production systems need more than
+just encryption — they need **key lifecycle management**. When rotating keys,
+you typically want to track:
+
+- Which key version is currently active
+- When the key was last rotated
+- Correlation between key versions and your key management system
+
+ZFS provides user properties for storing this metadata, but `zfs change-key`
+can only update encryption-specific properties (`keyformat`, `keylocation`,
+`pbkdf2iters`). Updating custom properties like `myapp:key_epoch` requires a
+separate `zfs set` command, creating a race condition:
+
+```
+zfs change-key -o keyformat=raw tank/data < /path/to/new.key
+# ← crash here leaves epoch stale
+zfs set myapp:key_epoch=2 tank/data
+```
+
+If the system fails between these commands, your metadata no longer reflects
+reality, regardless of which way you choose to order them.
+
+This crate eliminates that window of failure by executing key rotation and
+property updates atomically within a single ZFS transaction group. Either both
+succeed together, or neither does.
+
 ## Usage
 
 ```rust

@@ -61,14 +61,16 @@ async fn test_property_values_with_special_characters() {
 /// Stress test with maximum inputs to verify channel program resource limits.
 ///
 /// This test verifies the channel program can handle:
-/// - MAX_PROPERTIES (10,000) properties
-/// - Property names at maximum length (255 chars)
+/// - MAX_PROPERTIES (4,096) properties
+/// - Property names at maximum length (247 chars)
 /// - Property values at maximum length (8191 chars)
 ///
-/// This exercises the worst-case memory usage (~90MB) to ensure we stay
-/// within the 100MB channel program limit.
+/// With these limits, worst-case memory usage is approximately:
+///   4096 × (247 + 8191) ≈ 35MB data + Lua overhead
 ///
-/// Note: This test is slow (~30+ seconds) due to the large data volume.
+/// This provides a ~50% safety margin under the 100MB channel program limit.
+///
+/// Note: This test is slow (~15+ seconds) due to the large data volume.
 #[tokio::test]
 #[ignore]
 async fn test_max_properties_max_sizes() {
@@ -85,13 +87,13 @@ async fn test_max_properties_max_sizes() {
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Generate MAX_PROPERTIES properties with max-size names and values
-    // Property name format: "ns:{index}_{padding}" to reach 255 chars
+    // Property name format: "test:{index}{padding}" to reach 247 chars
     // Property value: 8191 'x' characters
     let max_value = "x".repeat(MAX_PROPERTY_VALUE_LEN);
 
     let properties: Vec<(String, String)> = (0..MAX_PROPERTIES)
         .map(|i| {
-            // "test:" = 5 chars, index can be up to 5 chars, need padding to reach 255
+            // "test:" = 5 chars, index can be up to 5 chars, need padding to reach 247
             let prefix = format!("test:{}", i);
             let padding_len = MAX_PROPERTY_NAME_LEN - prefix.len();
             let name = format!("{}{}", prefix, "p".repeat(padding_len));

@@ -266,7 +266,8 @@ async fn test_keylocation_change() {
     zfs_unload_key(&dataset).expect("Failed to unload key");
 
     // Overwrite keyfile with wrong key
-    writeln!(keyfile.as_file(), "{}", "cc".repeat(32)).expect("Failed to corrupt keyfile");
+    std::fs::write(keyfile.path(), format!("{}\n", "cc".repeat(32)))
+        .expect("Failed to write wrong key");
 
     let output = Command::new("pfexec")
         .args(["zfs", "load-key", dataset.as_str()])

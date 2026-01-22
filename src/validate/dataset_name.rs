@@ -35,11 +35,23 @@ pub struct Dataset(String);
 impl Dataset {
     /// Create a new validated dataset name.
     ///
+    /// # Example
+    ///
+    /// ```
+    /// use zfs_atomic_change_key::Dataset;
+    ///
+    /// let ds = Dataset::new("tank/encrypted")?;
+    /// assert_eq!(ds.as_str(), "tank/encrypted");
+    /// # Ok::<(), zfs_atomic_change_key::InvalidDataset>(())
+    /// ```
+    ///
     /// # Errors
     ///
-    /// Returns an error if the name:
-    /// - Is empty
-    /// - Contains invalid characters (quotes, backslashes, control chars, etc.)
+    /// Returns [`InvalidDataset`] if the name:
+    /// - Is empty or exceeds 255 bytes
+    /// - Contains characters outside `[a-zA-Z0-9/_-.:@#]`
+    /// - Starts/ends with `/` or contains `//`
+    /// - Contains `@` (snapshot) or `#` (bookmark)
     pub fn new(s: &str) -> Result<Self, InvalidDataset> {
         if s.is_empty() {
             return Err(InvalidDataset::empty());

@@ -46,14 +46,29 @@ impl std::fmt::Display for KeyFormat {
 // Key Material
 // =============================================================================
 
-/// Key material with automatic secure zeroing on drop.
+/// Encryption key material with automatic secure zeroing on drop.
 ///
-/// Uses the `zeroize` crate for all variants to ensure key material
-/// is securely cleared from memory using volatile writes and memory barriers.
+/// Used with [`Dataset::change_key`](crate::Dataset::change_key) to rotate
+/// ZFS encryption keys. Supports three formats matching ZFS keyformat options.
 ///
-/// Note: `Clone` is intentionally not derived to prevent accidental
-/// key duplication. If you need to duplicate a key (rare), explicitly
-/// extract and re-wrap the key material.
+/// # Security
+///
+/// - Memory is securely zeroed on drop via [`zeroize`]
+/// - `Clone` is intentionally not derived to prevent accidental duplication
+/// - `Debug` output is redacted to prevent accidental logging
+///
+/// # Example
+///
+/// ```
+/// use zfs_atomic_change_key::Key;
+///
+/// // From raw bytes
+/// let key = Key::hex([0xAA; 32]);
+///
+/// // From passphrase (8-512 bytes)
+/// let key = Key::passphrase("my-secure-passphrase")?;
+/// # Ok::<(), zfs_atomic_change_key::ValidationError>(())
+/// ```
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub enum Key {
     /// 32 raw bytes (keyformat=raw).
@@ -83,7 +98,15 @@ impl Key {
     /// Create passphrase key material.
     ///
     /// The passphrase must be 8-512 bytes. ZFS processes it through PBKDF2
-    /// with the dataset's configured iteration count.
+    /// with the dataset's configured iteration count (default 350,000).
+    ///
+    /// Use [`ChangeKey::pbkdf2iters`](crate::ChangeKey::pbkdf2iters) to customize
+    /// the iteration count when changing keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError::PassphraseLengthInvalid`] if the passphrase
+    /// is shorter than 8 bytes or longer than 512 bytes.
     pub fn passphrase(s: impl Into<String>) -> Result<Self, ValidationError> {
         let s = s.into();
         if s.len() < 8 || s.len() > 512 {
@@ -92,7 +115,7 @@ impl Key {
         Ok(Self::Passphrase(s))
     }
 
-    /// Return the ZFS keyformat for this key material.
+    /// Return the [`KeyFormat`] for this key material.
     pub fn format(&self) -> KeyFormat {
         match self {
             Self::Raw(_) => KeyFormat::Raw,

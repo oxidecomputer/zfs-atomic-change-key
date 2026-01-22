@@ -24,16 +24,20 @@ for _, prop in ipairs(props) do
     end
 end
 
+-- Rollback helper: restore properties from saved_props (best effort)
+local function rollback(up_to_index)
+    for j = 1, up_to_index do
+        if saved_props[props[j].name] then
+            zfs.sync.set_prop(dataset, props[j].name, saved_props[props[j].name])
+        end
+    end
+end
+
 -- Phase 2: Set all properties to new values
 for i, prop in ipairs(props) do
     local err = zfs.sync.set_prop(dataset, prop.name, prop.value)
     if err ~= 0 then
-        -- Rollback properties set so far (best effort)
-        for j = 1, i - 1 do
-            if saved_props[props[j].name] then
-                zfs.sync.set_prop(dataset, props[j].name, saved_props[props[j].name])
-            end
-        end
+        rollback(i - 1)
         return {{ [ERROR] = "Failed to set " .. prop.name, error_code = err }}
     end
 end
@@ -41,12 +45,7 @@ end
 -- Phase 3: Change the encryption key (point of no return)
 local err = zfs.sync.change_key(dataset, new_key, "hex")
 if err ~= 0 then
-    -- Key change failed - rollback all properties (best effort)
-    for _, prop in ipairs(props) do
-        if saved_props[prop.name] then
-            zfs.sync.set_prop(dataset, prop.name, saved_props[prop.name])
-        end
-    end
+    rollback(#props)
     return {{
         [ERROR] = "Failed to change key",
         error_code = err

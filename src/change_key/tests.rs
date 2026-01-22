@@ -212,11 +212,11 @@ fn test_generate_lua_script_with_rollback_structure() {
         "Properties should be set before key change"
     );
 
-    // Verify rollback code is present in the key change failure section
+    // Verify rollback function is called in the key change failure section
     let key_section = &script[script.find("Phase 3").unwrap()..];
     assert!(
-        key_section.contains("zfs.sync.set_prop"),
-        "Script should contain rollback code for key change failure"
+        key_section.contains("rollback(#props)"),
+        "Script should call rollback for key change failure"
     );
 }
 
@@ -255,13 +255,14 @@ fn test_generate_lua_script_rollback_structure() {
     assert!(script.contains("for _, prop in ipairs(props)"));
     assert!(script.contains("for i, prop in ipairs(props)"));
 
-    // Verify rollback logic for partial failures (properties set so far)
-    assert!(script.contains("for j = 1, i - 1 do"));
+    // Verify shared rollback function exists
+    assert!(script.contains("local function rollback(up_to_index)"));
 
-    // Verify rollback logic for key change failure (all properties)
-    let key_change_pos = script.find("Phase 3").unwrap();
-    let key_change_section = &script[key_change_pos..];
-    assert!(key_change_section.contains("for _, prop in ipairs(props)"));
+    // Verify rollback is called for partial failures
+    assert!(script.contains("rollback(i - 1)"));
+
+    // Verify rollback is called for key change failure
+    assert!(script.contains("rollback(#props)"));
 }
 
 #[test]

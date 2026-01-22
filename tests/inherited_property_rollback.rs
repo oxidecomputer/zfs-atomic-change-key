@@ -25,9 +25,6 @@ use zfs_atomic_change_key::{Dataset, Key};
 /// 2. Child dataset inherits that property
 /// 3. Key change operation on child fails, triggering rollback
 /// 4. After rollback, child's property should still be INHERITED, not local
-///
-/// BUG: The current implementation will break inheritance by explicitly
-/// setting the property on the child with the inherited value.
 #[tokio::test]
 #[ignore]
 async fn test_rollback_preserves_inherited_property() {

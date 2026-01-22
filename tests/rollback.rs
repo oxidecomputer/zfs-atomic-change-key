@@ -19,7 +19,7 @@ mod common;
 use common::{
     execute_channel_program, zfs_create_encrypted, zfs_get_property, zfs_set_property, TestPool,
 };
-use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{Dataset, Key};
 
 /// An invalid key that will cause `zfs.sync.change_key()` to fail.
 /// This is too short (only 2 hex chars = 1 byte, need 64 hex chars = 32 bytes).
@@ -38,8 +38,8 @@ async fn test_key_change_failure_rolls_back_single_property() {
         .expect("Failed to create test pool");
 
     let dataset_name = format!("{}/rollback_test", pool.name());
-    let dataset = DatasetName::new(&dataset_name).unwrap();
-    let key = KeyMaterial::hex([0xAA; 32]);
+    let dataset = Dataset::new(&dataset_name).unwrap();
+    let key = Key::hex([0xAA; 32]);
 
     // Create an encrypted dataset
     zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");
@@ -89,8 +89,8 @@ async fn test_key_change_failure_rolls_back_multiple_properties() {
         .expect("Failed to create test pool");
 
     let dataset_name = format!("{}/multi_rollback", pool.name());
-    let dataset = DatasetName::new(&dataset_name).unwrap();
-    let key = KeyMaterial::hex([0xBB; 32]);
+    let dataset = Dataset::new(&dataset_name).unwrap();
+    let key = Key::hex([0xBB; 32]);
 
     // Create an encrypted dataset
     zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");
@@ -155,8 +155,8 @@ async fn test_rollback_unsets_newly_created_properties() {
         .expect("Failed to create test pool");
 
     let dataset_name = format!("{}/new_prop_rollback", pool.name());
-    let dataset = DatasetName::new(&dataset_name).unwrap();
-    let key = KeyMaterial::hex([0xCC; 32]);
+    let dataset = Dataset::new(&dataset_name).unwrap();
+    let key = Key::hex([0xCC; 32]);
 
     // Create an encrypted dataset
     zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");
@@ -205,8 +205,8 @@ async fn test_rollback_mixed_existing_and_new_properties() {
         .expect("Failed to create test pool");
 
     let dataset_name = format!("{}/mixed_rollback", pool.name());
-    let dataset = DatasetName::new(&dataset_name).unwrap();
-    let key = KeyMaterial::hex([0xDD; 32]);
+    let dataset = Dataset::new(&dataset_name).unwrap();
+    let key = Key::hex([0xDD; 32]);
 
     // Create an encrypted dataset
     zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");
@@ -293,9 +293,9 @@ async fn test_partial_property_set_failure_rollback() {
         .await
         .expect("Failed to create test pool");
     let dataset_name = format!("{}/partial_fail", pool.name());
-    let dataset = DatasetName::new(&dataset_name).unwrap();
+    let dataset = Dataset::new(&dataset_name).unwrap();
 
-    let key1 = KeyMaterial::hex([0x11; 32]);
+    let key1 = Key::hex([0x11; 32]);
     let key2_hex = "22".repeat(32); // 64 hex chars = 32 bytes
 
     // Create encrypted dataset
@@ -397,8 +397,8 @@ async fn test_early_check_non_encryption_root() {
 
     // Create an encrypted parent
     let parent_name = format!("{}/enc_parent", pool.name());
-    let parent = DatasetName::new(&parent_name).unwrap();
-    let key = KeyMaterial::hex([0xAA; 32]);
+    let parent = Dataset::new(&parent_name).unwrap();
+    let key = Key::hex([0xAA; 32]);
     zfs_create_encrypted(&parent, &key).expect("Failed to create encrypted parent");
 
     // Create a child that inherits encryption (NOT an encryption root)
@@ -440,8 +440,8 @@ async fn test_early_check_key_not_loaded() {
         .expect("Failed to create test pool");
 
     let dataset_name = format!("{}/key_unloaded", pool.name());
-    let dataset = DatasetName::new(&dataset_name).unwrap();
-    let key = KeyMaterial::hex([0xCC; 32]);
+    let dataset = Dataset::new(&dataset_name).unwrap();
+    let key = Key::hex([0xCC; 32]);
 
     // Create an encrypted dataset
     zfs_create_encrypted(&dataset, &key).expect("Failed to create encrypted dataset");

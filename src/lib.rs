@@ -19,13 +19,13 @@
 //! # Example
 //!
 //! ```no_run
-//! use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+//! use zfs_atomic_change_key::{Dataset, Key};
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//! let dataset = DatasetName::new("tank/secure-data")?;
+//! let dataset = Dataset::new("tank/secure-data")?;
 //!
 //! // Rotate the key atomically with property updates
-//! dataset.change_key(KeyMaterial::hex([0x01; 32]))
+//! dataset.change_key(Key::hex([0x01; 32]))
 //!     .property("oxide:epoch", "2")
 //!     .property("oxide:rotated_at", "2024-01-15T12:00:00Z")
 //!     .await?;
@@ -38,7 +38,7 @@
 //! Keys are handled securely:
 //! - Never passed as command-line arguments (which would be visible in `ps`)
 //! - Embedded in dynamically-generated Lua scripts piped to `zfs program` via stdin
-//! - Zeroed on drop via the [`KeyMaterial`] type
+//! - Zeroed on drop via the [`Key`] type
 //!
 //! # Requirements
 //!
@@ -51,13 +51,13 @@ pub mod error;
 mod execute;
 mod validate;
 
-pub use change_key::{ChangeKeyBuilder, KeyFormat, KeyMaterial};
+pub use change_key::{ChangeKey, Key};
 pub use error::{
-    ChangeKeyError, CommandFailureInfo, ExecutionError, InvalidDatasetName, InvalidPropertyName,
-    InvalidPropertyValue, ValidationError, MAX_DATASET_NAME_LEN, MAX_PROPERTIES,
-    MAX_PROPERTY_NAME_LEN, MAX_PROPERTY_VALUE_LEN,
+    CommandError, CommandFailureInfo, Error, InvalidDataset, InvalidProperty, InvalidPropertyValue,
+    ValidationError, MAX_DATASET_NAME_LEN, MAX_PROPERTIES, MAX_PROPERTY_NAME_LEN,
+    MAX_PROPERTY_VALUE_LEN,
 };
-pub use validate::{DatasetName, PropertyName, PropertyValue};
+pub use validate::Dataset;
 
 /// Test helpers for integration tests. Not for public use.
 #[doc(hidden)]

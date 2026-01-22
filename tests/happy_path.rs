@@ -12,7 +12,7 @@ use common::{
     dataset_has_property, zfs_create_encrypted, zfs_get_property, zfs_load_key, zfs_mount,
     zfs_set_property, zfs_unload_key, TestPool,
 };
-use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{Dataset, Key};
 
 /// Test key-only change (no properties) using the direct `zfs change-key` path.
 ///
@@ -24,16 +24,16 @@ async fn test_change_key_only_no_properties() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/key_only", pool.name())).unwrap();
-    let key1 = KeyMaterial::hex([0x11; 32]);
-    let key2 = KeyMaterial::hex([0x22; 32]);
+    let dataset = Dataset::new(&format!("{}/key_only", pool.name())).unwrap();
+    let key1 = Key::hex([0x11; 32]);
+    let key2 = Key::hex([0x22; 32]);
 
     // Create dataset with initial key
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Change key WITHOUT any properties (uses direct zfs change-key path)
     dataset
-        .change_key(KeyMaterial::hex([0x22; 32]))
+        .change_key(Key::hex([0x22; 32]))
         .await
         .expect("Failed to change key");
 
@@ -63,16 +63,16 @@ async fn test_with_properties() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/change_key", pool.name())).unwrap();
-    let key1 = KeyMaterial::hex([0xAA; 32]);
-    let key2 = KeyMaterial::hex([0xBB; 32]);
+    let dataset = Dataset::new(&format!("{}/change_key", pool.name())).unwrap();
+    let key1 = Key::hex([0xAA; 32]);
+    let key2 = Key::hex([0xBB; 32]);
 
     // Create dataset with initial key using zfs command
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // Change key with new properties
     dataset
-        .change_key(KeyMaterial::hex([0xBB; 32]))
+        .change_key(Key::hex([0xBB; 32]))
         .property("myapp:key_version", "2")
         .property("myapp:rotated_at", "2024-02-01")
         .await
@@ -119,18 +119,18 @@ async fn test_consecutive_key_rotations() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/consecutive", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/consecutive", pool.name())).unwrap();
 
-    let key1 = KeyMaterial::hex([0x11; 32]);
-    let key2 = KeyMaterial::hex([0x22; 32]);
-    let key3 = KeyMaterial::hex([0x33; 32]);
+    let key1 = Key::hex([0x11; 32]);
+    let key2 = Key::hex([0x22; 32]);
+    let key3 = Key::hex([0x33; 32]);
 
     // Create dataset with initial key
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
     // === First rotation ===
     dataset
-        .change_key(KeyMaterial::hex([0x22; 32]))
+        .change_key(Key::hex([0x22; 32]))
         .property("oxide:epoch", "1")
         .property("oxide:rotated_by", "test_rotation_1")
         .await
@@ -153,7 +153,7 @@ async fn test_consecutive_key_rotations() {
 
     // === Second rotation ===
     dataset
-        .change_key(KeyMaterial::hex([0x33; 32]))
+        .change_key(Key::hex([0x33; 32]))
         .property("oxide:epoch", "2") // Update existing
         .property("oxide:rotated_by", "test_rotation_2") // Update existing
         .property("oxide:new_in_rotation_2", "hello") // Add new property
@@ -193,10 +193,10 @@ async fn test_change_key_with_same_property_value() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/same_value", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/same_value", pool.name())).unwrap();
 
-    let key1 = KeyMaterial::hex([0xAA; 32]);
-    let key2 = KeyMaterial::hex([0xBB; 32]);
+    let key1 = Key::hex([0xAA; 32]);
+    let key2 = Key::hex([0xBB; 32]);
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
@@ -205,7 +205,7 @@ async fn test_change_key_with_same_property_value() {
 
     // Change key but set the property to the SAME value
     dataset
-        .change_key(KeyMaterial::hex([0xBB; 32]))
+        .change_key(Key::hex([0xBB; 32]))
         .property("oxide:epoch", "42")
         .await
         .expect("Should succeed even when property value unchanged");
@@ -251,10 +251,10 @@ async fn test_key_rotation_only_changes_specified_properties() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/side_effects", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/side_effects", pool.name())).unwrap();
 
-    let key1 = KeyMaterial::hex([0x11; 32]);
-    let key2 = KeyMaterial::hex([0x22; 32]);
+    let key1 = Key::hex([0x11; 32]);
+    let key2 = Key::hex([0x22; 32]);
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
@@ -271,7 +271,7 @@ async fn test_key_rotation_only_changes_specified_properties() {
 
     // Rotate key and change ONLY myapp:will_change and add myapp:new_prop
     dataset
-        .change_key(KeyMaterial::hex([0x22; 32]))
+        .change_key(Key::hex([0x22; 32]))
         .property("myapp:will_change", "new_value")
         .property("myapp:new_prop", "brand_new")
         .await
@@ -378,7 +378,7 @@ async fn test_key_rotation_preserves_keylocation() {
         "Failed to create dataset with file keylocation"
     );
 
-    let dataset = DatasetName::new(&dataset_name).unwrap();
+    let dataset = Dataset::new(&dataset_name).unwrap();
 
     // Verify initial keylocation
     let initial_keyloc =
@@ -391,7 +391,7 @@ async fn test_key_rotation_preserves_keylocation() {
 
     // Rotate the key
     dataset
-        .change_key(KeyMaterial::hex([0xBB; 32]))
+        .change_key(Key::hex([0xBB; 32]))
         .await
         .expect("Key rotation should succeed");
 

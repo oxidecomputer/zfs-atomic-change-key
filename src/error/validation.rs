@@ -4,7 +4,7 @@
 
 //! Validation error types for property names and values.
 
-use super::{InvalidPropertyName, InvalidPropertyValue};
+use super::{InvalidProperty, InvalidPropertyValue};
 
 /// Maximum number of properties that can be updated in a single operation.
 ///
@@ -25,7 +25,7 @@ pub enum ValidationError {
     #[error("invalid property name '{name}': {source}")]
     PropertyName {
         name: String,
-        source: InvalidPropertyName,
+        source: InvalidProperty,
     },
 
     #[error("invalid property value '{value}': {source}")]

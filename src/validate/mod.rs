@@ -13,7 +13,10 @@ mod pool_name;
 mod property_name;
 mod property_value;
 
-pub use dataset_name::DatasetName;
-pub use pool_name::PoolName;
-pub use property_name::PropertyName;
+pub use dataset_name::Dataset;
+pub use pool_name::Pool;
+pub use property_name::Property;
 pub use property_value::PropertyValue;
+
+#[cfg(test)]
+mod tests;

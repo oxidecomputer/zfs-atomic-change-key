@@ -4,16 +4,16 @@
 
 //! Error types for key change operations.
 
-use super::{ChannelProgramError, ExecutionError, ValidationError};
+use super::{ChannelProgramError, CommandError, ValidationError};
 
 /// Inner error variants for key change operations.
 #[derive(thiserror::Error, Debug)]
 pub(crate) enum ChangeKeyErrorRaw {
-    #[error("{0}")]
+    #[error("invalid arguments: {0}")]
     Validation(ValidationError),
 
-    #[error("ZFS execution error")]
-    Execution(#[from] ExecutionError),
+    #[error("ZFS execution error: {0}")]
+    Execution(#[from] CommandError),
 
     #[error("channel program failed: {0}")]
     ChannelProgramError(ChannelProgramError),
@@ -22,13 +22,13 @@ pub(crate) enum ChangeKeyErrorRaw {
 /// Error during atomic key change with epoch update.
 #[derive(thiserror::Error, Debug)]
 #[error("Failed to change key for dataset '{dataset}': {err}")]
-pub struct ChangeKeyError {
+pub struct Error {
     pub(crate) dataset: String,
     #[source]
     pub(crate) err: ChangeKeyErrorRaw,
 }
 
-impl ChangeKeyError {
+impl Error {
     pub(crate) fn validation(err: ValidationError) -> Self {
         Self {
             dataset: String::new(),
@@ -36,7 +36,7 @@ impl ChangeKeyError {
         }
     }
 
-    pub(crate) fn execution(dataset: impl Into<String>, err: ExecutionError) -> Self {
+    pub(crate) fn execution(dataset: impl Into<String>, err: CommandError) -> Self {
         Self {
             dataset: dataset.into(),
             err: ChangeKeyErrorRaw::Execution(err),

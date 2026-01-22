@@ -14,7 +14,7 @@ mod common;
 use std::process::Command;
 
 use common::{zfs_create_encrypted, zfs_load_key, zfs_unload_key, TestPool};
-use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{Dataset, Key};
 
 #[tokio::test]
 #[ignore]
@@ -22,9 +22,9 @@ async fn test_change_key_nonexistent_dataset_fails() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/nonexistent_xyz", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/nonexistent_xyz", pool.name())).unwrap();
 
-    let result = dataset.change_key(KeyMaterial::hex([0; 32])).await;
+    let result = dataset.change_key(Key::hex([0; 32])).await;
 
     let err = result.expect_err("Should fail on nonexistent dataset");
     let err_msg = err.to_string();
@@ -56,10 +56,10 @@ async fn test_change_key_on_unencrypted_dataset_fails() {
     );
 
     // Try to change key on it (with properties, so channel program path)
-    let dataset = DatasetName::new(&dataset_name).unwrap();
+    let dataset = Dataset::new(&dataset_name).unwrap();
 
     let result = dataset
-        .change_key(KeyMaterial::hex([0; 32]))
+        .change_key(Key::hex([0; 32]))
         .property("oxide:epoch", "1")
         .await;
 
@@ -94,10 +94,10 @@ async fn test_direct_path_on_unencrypted_dataset_fails() {
         "Failed to create unencrypted dataset"
     );
 
-    let dataset = DatasetName::new(&dataset_name).unwrap();
+    let dataset = Dataset::new(&dataset_name).unwrap();
 
     // Use the direct path (no properties) - should fail
-    let result = dataset.change_key(KeyMaterial::hex([0xFF; 32])).await;
+    let result = dataset.change_key(Key::hex([0xFF; 32])).await;
 
     let err = result.expect_err("Direct path should fail on unencrypted dataset");
     let err_msg = err.to_string();
@@ -118,10 +118,10 @@ async fn test_change_key_with_key_unloaded_fails() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/key_unloaded", pool.name())).unwrap();
+    let dataset = Dataset::new(&format!("{}/key_unloaded", pool.name())).unwrap();
 
-    let key1 = KeyMaterial::hex([0x11; 32]);
-    let key2 = KeyMaterial::hex([0x22; 32]);
+    let key1 = Key::hex([0x11; 32]);
+    let key2 = Key::hex([0x22; 32]);
 
     // Create encrypted dataset
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");

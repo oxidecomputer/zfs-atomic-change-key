@@ -11,7 +11,7 @@ use std::error::Error;
 use std::process::Command;
 
 use tempfile::TempDir;
-use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{Dataset, Key};
 
 /// Integration test harness that creates a temporary ZFS pool.
 ///
@@ -99,7 +99,7 @@ impl Drop for TestPool {
 /// Create an encrypted dataset manually via zfs command.
 ///
 /// Creates the dataset with keyformat=hex.
-pub fn zfs_create_encrypted(dataset: &DatasetName, key: &KeyMaterial) -> Result<(), String> {
+pub fn zfs_create_encrypted(dataset: &Dataset, key: &Key) -> Result<(), String> {
     use std::io::Write;
     use std::process::Stdio;
 
@@ -144,18 +144,18 @@ pub fn zfs_create_encrypted(dataset: &DatasetName, key: &KeyMaterial) -> Result<
 }
 
 /// Format key material for stdin to ZFS commands.
-fn format_key_for_stdin(key: &KeyMaterial) -> Vec<u8> {
+fn format_key_for_stdin(key: &Key) -> Vec<u8> {
     match key {
-        KeyMaterial::Hex(bytes) => {
+        Key::Hex(bytes) => {
             let mut s = hex::encode(bytes);
             s.push('\n');
             s.into_bytes()
         }
-        KeyMaterial::Raw(bytes) => {
+        Key::Raw(bytes) => {
             // Raw: 32 bytes, no newline
             bytes.to_vec()
         }
-        KeyMaterial::Passphrase(s) => {
+        Key::Passphrase(s) => {
             let mut data = s.as_bytes().to_vec();
             data.push(b'\n');
             data
@@ -164,7 +164,7 @@ fn format_key_for_stdin(key: &KeyMaterial) -> Vec<u8> {
 }
 
 /// Helper to get a user property value from a dataset.
-pub fn zfs_get_property(dataset: &DatasetName, name: &str) -> Result<String, String> {
+pub fn zfs_get_property(dataset: &Dataset, name: &str) -> Result<String, String> {
     let output = Command::new("pfexec")
         .args(["zfs", "get", "-H", "-o", "value", name, dataset.as_str()])
         .output()
@@ -183,7 +183,7 @@ pub fn zfs_get_property(dataset: &DatasetName, name: &str) -> Result<String, Str
 }
 
 /// Helper to set a user property on a dataset.
-pub fn zfs_set_property(dataset: &DatasetName, name: &str, value: &str) -> Result<(), String> {
+pub fn zfs_set_property(dataset: &Dataset, name: &str, value: &str) -> Result<(), String> {
     let output = Command::new("pfexec")
         .args([
             "zfs",
@@ -207,7 +207,7 @@ pub fn zfs_set_property(dataset: &DatasetName, name: &str, value: &str) -> Resul
 }
 
 /// Helper to unmount a dataset.
-pub fn zfs_unmount(dataset: &DatasetName) -> Result<(), String> {
+pub fn zfs_unmount(dataset: &Dataset) -> Result<(), String> {
     let output = Command::new("pfexec")
         .args(["zfs", "unmount", dataset.as_str()])
         .output()
@@ -228,7 +228,7 @@ pub fn zfs_unmount(dataset: &DatasetName) -> Result<(), String> {
 }
 
 /// Helper to unload an encryption key from a dataset.
-pub fn zfs_unload_key(dataset: &DatasetName) -> Result<(), String> {
+pub fn zfs_unload_key(dataset: &Dataset) -> Result<(), String> {
     // First unmount the dataset (required before unloading key)
     zfs_unmount(dataset)?;
 
@@ -252,7 +252,7 @@ pub fn zfs_unload_key(dataset: &DatasetName) -> Result<(), String> {
 ///
 /// Returns `Ok(())` if the key was successfully loaded, `Err` if the key was wrong
 /// or the operation failed.
-pub fn zfs_load_key(dataset: &DatasetName, key: &KeyMaterial) -> Result<(), String> {
+pub fn zfs_load_key(dataset: &Dataset, key: &Key) -> Result<(), String> {
     use std::io::Write;
     use std::process::Stdio;
 
@@ -288,7 +288,7 @@ pub fn zfs_load_key(dataset: &DatasetName, key: &KeyMaterial) -> Result<(), Stri
 }
 
 /// Helper to load key using raw bytes (for raw keyformat testing).
-pub fn zfs_load_key_raw(dataset: &DatasetName, key: &[u8; 32]) -> Result<(), String> {
+pub fn zfs_load_key_raw(dataset: &Dataset, key: &[u8; 32]) -> Result<(), String> {
     use std::io::Write;
     use std::process::Stdio;
 
@@ -322,7 +322,7 @@ pub fn zfs_load_key_raw(dataset: &DatasetName, key: &[u8; 32]) -> Result<(), Str
 }
 
 /// Helper to load key using passphrase.
-pub fn zfs_load_key_passphrase(dataset: &DatasetName, passphrase: &str) -> Result<(), String> {
+pub fn zfs_load_key_passphrase(dataset: &Dataset, passphrase: &str) -> Result<(), String> {
     use std::io::Write;
     use std::process::Stdio;
 
@@ -359,7 +359,7 @@ pub fn zfs_load_key_passphrase(dataset: &DatasetName, passphrase: &str) -> Resul
 }
 
 /// Helper to mount a dataset.
-pub fn zfs_mount(dataset: &DatasetName) -> Result<(), String> {
+pub fn zfs_mount(dataset: &Dataset) -> Result<(), String> {
     let output = Command::new("pfexec")
         .args(["zfs", "mount", dataset.as_str()])
         .output()
@@ -384,7 +384,7 @@ pub fn zfs_mount(dataset: &DatasetName) -> Result<(), String> {
 /// Returns `Ok(true)` if property matches, `Ok(false)` if it doesn't match,
 /// or `Err` if the zfs command fails (e.g., dataset doesn't exist).
 pub fn dataset_has_property(
-    dataset: &DatasetName,
+    dataset: &Dataset,
     property: &str,
     expected_value: &str,
 ) -> Result<bool, String> {

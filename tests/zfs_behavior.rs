@@ -16,7 +16,7 @@ use common::{
     dataset_has_property, execute_channel_program, zfs_create_encrypted, zfs_load_key, zfs_mount,
     zfs_unload_key, TestPool,
 };
-use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{Dataset, Key};
 
 /// **ZFS BEHAVIOR DOCUMENTATION TEST**
 ///
@@ -32,9 +32,9 @@ async fn test_sync_operations_commit_immediately() {
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
-    let dataset = DatasetName::new(&format!("{}/txg_test", pool.name())).unwrap();
-    let original_key = KeyMaterial::hex([0x11; 32]);
-    let new_key = KeyMaterial::hex([0x22; 32]);
+    let dataset = Dataset::new(&format!("{}/txg_test", pool.name())).unwrap();
+    let original_key = Key::hex([0x11; 32]);
+    let new_key = Key::hex([0x22; 32]);
 
     // Create dataset with original key
     zfs_create_encrypted(&dataset, &original_key).expect("Failed to create dataset");

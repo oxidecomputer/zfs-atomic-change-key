@@ -30,7 +30,7 @@ impl std::fmt::Display for CommandFailureInfo {
 
 /// Error during command execution.
 #[derive(thiserror::Error, Debug)]
-pub enum ExecutionError {
+pub enum CommandError {
     #[error("Failed to start execution of [{command}]: {err}")]
     ExecutionStart {
         command: String,

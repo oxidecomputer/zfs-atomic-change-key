@@ -20,10 +20,10 @@ single transaction group (txg).
 ## Usage
 
 ```rust
-use zfs_atomic_change_key::{DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{Dataset, EncryptionKey};
 
 async fn rotate_key() -> Result<(), Box<dyn std::error::Error>> {
-    let dataset = DatasetName::new("tank/secure-data")?;
+    let dataset = Dataset::new("tank/secure-data")?;
     let new_key = EncryptionKey::from_hex(
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     )?;

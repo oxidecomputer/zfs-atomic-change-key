@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
-use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{Dataset, Key};
 
 /// Test pool that cleans up on drop.
 struct BenchPool {
@@ -88,7 +88,7 @@ impl Drop for BenchPool {
 }
 
 /// Create an encrypted dataset.
-fn create_encrypted_dataset(dataset: &str, key: &KeyMaterial) -> Result<(), Box<dyn Error>> {
+fn create_encrypted_dataset(dataset: &str, key: &Key) -> Result<(), Box<dyn Error>> {
     let mut child = Command::new("pfexec")
         .args([
             "zfs",
@@ -172,7 +172,7 @@ fn bench_key_rotation_by_property_count(c: &mut Criterion) {
             BenchmarkId::new("properties", prop_count),
             &prop_count,
             |b, &prop_count| {
-                let initial_key = KeyMaterial::hex([0x00; 32]);
+                let initial_key = Key::hex([0x00; 32]);
 
                 // Build property list
                 let properties: Vec<(&'static str, &'static str)> = BENCH_PROPS[..prop_count]
@@ -189,13 +189,13 @@ fn bench_key_rotation_by_property_count(c: &mut Criterion) {
                         create_encrypted_dataset(&dataset_name, &initial_key)
                             .expect("Failed to create dataset");
 
-                        let dataset = DatasetName::new(&dataset_name).unwrap();
+                        let dataset = Dataset::new(&dataset_name).unwrap();
 
                         // Timed: key rotation
                         let start = Instant::now();
                         rt.block_on(async {
                             dataset
-                                .change_key(KeyMaterial::hex([0xFF; 32]))
+                                .change_key(Key::hex([0xFF; 32]))
                                 .properties(properties.clone())
                                 .await
                                 .expect("Key rotation failed");
@@ -228,7 +228,7 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
 
     // Direct path: no properties (uses `zfs change-key` directly)
     group.bench_function("direct_path_no_properties", |b| {
-        let initial_key = KeyMaterial::hex([0x11; 32]);
+        let initial_key = Key::hex([0x11; 32]);
 
         b.iter_custom(|iters| {
             let mut total = Duration::ZERO;
@@ -238,12 +238,12 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
                 create_encrypted_dataset(&dataset_name, &initial_key)
                     .expect("Failed to create dataset");
 
-                let dataset = DatasetName::new(&dataset_name).unwrap();
+                let dataset = Dataset::new(&dataset_name).unwrap();
 
                 let start = Instant::now();
                 rt.block_on(async {
                     dataset
-                        .change_key(KeyMaterial::hex([0x22; 32]))
+                        .change_key(Key::hex([0x22; 32]))
                         .await
                         .expect("Key rotation failed");
                 });
@@ -258,7 +258,7 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
 
     // Channel program path: with 1 property (uses ZFS channel program)
     group.bench_function("channel_program_1_property", |b| {
-        let initial_key = KeyMaterial::hex([0x33; 32]);
+        let initial_key = Key::hex([0x33; 32]);
 
         b.iter_custom(|iters| {
             let mut total = Duration::ZERO;
@@ -268,12 +268,12 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
                 create_encrypted_dataset(&dataset_name, &initial_key)
                     .expect("Failed to create dataset");
 
-                let dataset = DatasetName::new(&dataset_name).unwrap();
+                let dataset = Dataset::new(&dataset_name).unwrap();
 
                 let start = Instant::now();
                 rt.block_on(async {
                     dataset
-                        .change_key(KeyMaterial::hex([0x44; 32]))
+                        .change_key(Key::hex([0x44; 32]))
                         .property("bench:epoch", "1")
                         .await
                         .expect("Key rotation failed");

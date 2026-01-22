@@ -14,7 +14,7 @@ pub const MAX_DATASET_NAME_LEN: usize = 255;
 /// Dataset names must contain only safe characters to prevent Lua injection
 /// when embedded in channel program scripts.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
-pub enum InvalidDatasetName {
+pub enum InvalidDataset {
     #[error("dataset name cannot be empty")]
     Empty,
 
@@ -37,7 +37,7 @@ pub enum InvalidDatasetName {
     IsBookmark { name: String },
 }
 
-impl InvalidDatasetName {
+impl InvalidDataset {
     pub(crate) fn empty() -> Self {
         Self::Empty
     }

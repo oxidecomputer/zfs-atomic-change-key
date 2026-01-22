@@ -12,11 +12,11 @@ mod property_name;
 mod property_value;
 mod validation;
 
-pub use change_key::ChangeKeyError;
+pub use change_key::Error;
 pub use channel_program::ChannelProgramError;
-pub use dataset_name::{InvalidDatasetName, MAX_DATASET_NAME_LEN};
-pub use execution::{CommandFailureInfo, ExecutionError};
-pub use property_name::{InvalidPropertyName, MAX_PROPERTY_NAME_LEN};
+pub use dataset_name::{InvalidDataset, MAX_DATASET_NAME_LEN};
+pub use execution::{CommandError, CommandFailureInfo};
+pub use property_name::{InvalidProperty, MAX_PROPERTY_NAME_LEN};
 pub use property_value::{InvalidPropertyValue, MAX_PROPERTY_VALUE_LEN};
 pub use validation::{ValidationError, MAX_PROPERTIES};
 

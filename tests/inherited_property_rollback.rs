@@ -15,7 +15,7 @@ mod common;
 use std::process::Command;
 
 use common::{execute_channel_program, zfs_create_encrypted, TestPool};
-use zfs_atomic_change_key::{DatasetName, KeyMaterial};
+use zfs_atomic_change_key::{Dataset, Key};
 
 /// Helper to get both value and source of a property.
 ///
@@ -23,10 +23,7 @@ use zfs_atomic_change_key::{DatasetName, KeyMaterial};
 /// - "local" if property is set on this dataset
 /// - "inherited from <parent>" if inherited
 /// - "-" if property is unset/default
-fn zfs_get_property_with_source(
-    dataset: &DatasetName,
-    name: &str,
-) -> Result<(String, String), String> {
+fn zfs_get_property_with_source(dataset: &Dataset, name: &str) -> Result<(String, String), String> {
     let output = Command::new("pfexec")
         .args([
             "zfs",
@@ -60,7 +57,7 @@ fn zfs_get_property_with_source(
 }
 
 /// Helper to set a property on a dataset using zfs set.
-fn zfs_set_property(dataset: &DatasetName, name: &str, value: &str) -> Result<(), String> {
+fn zfs_set_property(dataset: &Dataset, name: &str, value: &str) -> Result<(), String> {
     let output = Command::new("pfexec")
         .args([
             "zfs",
@@ -102,8 +99,8 @@ async fn test_rollback_preserves_inherited_property() {
 
     // Create parent encrypted dataset
     let parent_name = format!("{}/parent", pool.name());
-    let parent = DatasetName::new(&parent_name).unwrap();
-    let key1 = KeyMaterial::hex([0x11; 32]);
+    let parent = Dataset::new(&parent_name).unwrap();
+    let key1 = Key::hex([0x11; 32]);
     zfs_create_encrypted(&parent, &key1).expect("Failed to create parent dataset");
 
     // Set a property on the parent - children will inherit this
@@ -119,8 +116,8 @@ async fn test_rollback_preserves_inherited_property() {
 
     // Create child encrypted dataset - it will inherit the property
     let child_name = format!("{}/parent/child", pool.name());
-    let child = DatasetName::new(&child_name).unwrap();
-    let child_key = KeyMaterial::hex([0x22; 32]);
+    let child = Dataset::new(&child_name).unwrap();
+    let child_key = Key::hex([0x22; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
 
     // Verify child inherits the property (not local!)
@@ -211,16 +208,16 @@ async fn test_rollback_handles_all_property_sources_correctly() {
 
     // Create parent with a property
     let parent_name = format!("{}/parent2", pool.name());
-    let parent = DatasetName::new(&parent_name).unwrap();
-    let parent_key = KeyMaterial::hex([0xAA; 32]);
+    let parent = Dataset::new(&parent_name).unwrap();
+    let parent_key = Key::hex([0xAA; 32]);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent");
     zfs_set_property(&parent, "oxide:from_parent", "inherited_value")
         .expect("Failed to set parent property");
 
     // Create child
     let child_name = format!("{}/parent2/child2", pool.name());
-    let child = DatasetName::new(&child_name).unwrap();
-    let child_key = KeyMaterial::hex([0xBB; 32]);
+    let child = Dataset::new(&child_name).unwrap();
+    let child_key = Key::hex([0xBB; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child");
 
     // Set a LOCAL property on the child
@@ -334,15 +331,15 @@ async fn test_channel_program_get_prop_returns_source() {
 
     // Create parent with property
     let parent_name = format!("{}/diag_parent", pool.name());
-    let parent = DatasetName::new(&parent_name).unwrap();
-    let parent_key = KeyMaterial::hex([0x11; 32]);
+    let parent = Dataset::new(&parent_name).unwrap();
+    let parent_key = Key::hex([0x11; 32]);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent");
     zfs_set_property(&parent, "oxide:test", "parent_set_this").expect("Failed to set property");
 
     // Create child (inherits property)
     let child_name = format!("{}/diag_parent/diag_child", pool.name());
-    let child = DatasetName::new(&child_name).unwrap();
-    let child_key = KeyMaterial::hex([0x22; 32]);
+    let child = Dataset::new(&child_name).unwrap();
+    let child_key = Key::hex([0x22; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child");
 
     // Set a local property on child
@@ -407,8 +404,8 @@ async fn test_rollback_restores_inheritance_even_when_set_to_same_value() {
 
     // Create parent encrypted dataset with a property
     let parent_name = format!("{}/same_val_parent", pool.name());
-    let parent = DatasetName::new(&parent_name).unwrap();
-    let parent_key = KeyMaterial::hex([0x55; 32]);
+    let parent = Dataset::new(&parent_name).unwrap();
+    let parent_key = Key::hex([0x55; 32]);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent dataset");
 
     // Set a property on the parent
@@ -417,8 +414,8 @@ async fn test_rollback_restores_inheritance_even_when_set_to_same_value() {
 
     // Create child encrypted dataset - it will inherit the property
     let child_name = format!("{}/same_val_parent/same_val_child", pool.name());
-    let child = DatasetName::new(&child_name).unwrap();
-    let child_key = KeyMaterial::hex([0x66; 32]);
+    let child = Dataset::new(&child_name).unwrap();
+    let child_key = Key::hex([0x66; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
 
     // Verify child inherits the property initially
@@ -504,8 +501,8 @@ async fn test_setting_inherited_value_makes_property_local() {
 
     // Create parent encrypted dataset with a property
     let parent_name = format!("{}/local_parent", pool.name());
-    let parent = DatasetName::new(&parent_name).unwrap();
-    let parent_key = KeyMaterial::hex([0x33; 32]);
+    let parent = Dataset::new(&parent_name).unwrap();
+    let parent_key = Key::hex([0x33; 32]);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent dataset");
 
     // Set a property on the parent
@@ -514,8 +511,8 @@ async fn test_setting_inherited_value_makes_property_local() {
 
     // Create child encrypted dataset - it will inherit the property
     let child_name = format!("{}/local_parent/local_child", pool.name());
-    let child = DatasetName::new(&child_name).unwrap();
-    let child_key = KeyMaterial::hex([0x44; 32]);
+    let child = Dataset::new(&child_name).unwrap();
+    let child_key = Key::hex([0x44; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
 
     // Verify child inherits the property initially

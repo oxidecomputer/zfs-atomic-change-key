@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crate::error::{InvalidPropertyName, MAX_PROPERTY_NAME_LEN};
+use crate::error::{InvalidProperty, MAX_PROPERTY_NAME_LEN};
 
 /// A validated ZFS user property name.
 ///
@@ -17,9 +17,9 @@ use crate::error::{InvalidPropertyName, MAX_PROPERTY_NAME_LEN};
 /// This prevents Lua injection attacks when the property name is embedded
 /// in channel program scripts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PropertyName(&'static str);
+pub struct Property(&'static str);
 
-impl PropertyName {
+impl Property {
     /// Create a new validated property name from a static string.
     ///
     /// # Panics
@@ -43,7 +43,7 @@ impl PropertyName {
     ///
     /// Use this when you need to handle validation errors gracefully, such as
     /// when validating user input or in tests.
-    pub fn try_new(s: &'static str) -> Result<Self, InvalidPropertyName> {
+    pub fn try_new(s: &'static str) -> Result<Self, InvalidProperty> {
         Self::validate(s)?;
         Ok(Self(s))
     }
@@ -51,35 +51,32 @@ impl PropertyName {
     /// Validate a property name string without creating a `PropertyName`.
     ///
     /// This is useful for testing validation logic with arbitrary strings.
-    pub fn validate(s: &str) -> Result<(), InvalidPropertyName> {
+    pub fn validate(s: &str) -> Result<(), InvalidProperty> {
         if s.is_empty() {
-            return Err(InvalidPropertyName::empty());
+            return Err(InvalidProperty::empty());
         }
 
         if s.len() > MAX_PROPERTY_NAME_LEN {
-            return Err(InvalidPropertyName::too_long(
-                s.len(),
-                MAX_PROPERTY_NAME_LEN,
-            ));
+            return Err(InvalidProperty::too_long(s.len(), MAX_PROPERTY_NAME_LEN));
         }
 
         // Must contain exactly one colon (namespace:property format)
         let colon_count = s.chars().filter(|c| *c == ':').count();
         if colon_count != 1 {
-            return Err(InvalidPropertyName::missing_or_multiple_colons(s));
+            return Err(InvalidProperty::missing_or_multiple_colons(s));
         }
 
         // Check for valid characters only (alphanumeric, '_', '-', '.', ':')
         for c in s.chars() {
             if !c.is_ascii_alphanumeric() && !"-_.:".contains(c) {
-                return Err(InvalidPropertyName::invalid_char(s, c));
+                return Err(InvalidProperty::invalid_char(s, c));
             }
         }
 
         // Ensure neither part is empty
         let parts: Vec<&str> = s.split(':').collect();
         if parts[0].is_empty() || parts[1].is_empty() {
-            return Err(InvalidPropertyName::empty_namespace_or_property(s));
+            return Err(InvalidProperty::empty_namespace_or_property(s));
         }
 
         Ok(())
@@ -91,13 +88,13 @@ impl PropertyName {
     }
 }
 
-impl fmt::Display for PropertyName {
+impl fmt::Display for Property {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
     }
 }
 
-impl AsRef<str> for PropertyName {
+impl AsRef<str> for Property {
     fn as_ref(&self) -> &str {
         self.0
     }
@@ -111,38 +108,38 @@ mod tests {
     #[test]
     fn test_valid_property_names() {
         // These should not panic
-        let _ = PropertyName::new("oxide:epoch");
-        let _ = PropertyName::new("user:custom");
-        let _ = PropertyName::new("my-namespace:my-property");
-        let _ = PropertyName::new("ns_1:prop_2");
-        let _ = PropertyName::new("com.example:setting");
+        let _ = Property::new("oxide:epoch");
+        let _ = Property::new("user:custom");
+        let _ = Property::new("my-namespace:my-property");
+        let _ = Property::new("ns_1:prop_2");
+        let _ = Property::new("com.example:setting");
     }
 
     #[test]
     fn test_invalid_property_names() {
         // Empty
-        assert!(PropertyName::validate("").is_err());
+        assert!(Property::validate("").is_err());
 
         // No colon
-        assert!(PropertyName::validate("nocolon").is_err());
+        assert!(Property::validate("nocolon").is_err());
 
         // Multiple colons
-        assert!(PropertyName::validate("a:b:c").is_err());
+        assert!(Property::validate("a:b:c").is_err());
 
         // Empty namespace
-        assert!(PropertyName::validate(":property").is_err());
+        assert!(Property::validate(":property").is_err());
 
         // Empty property
-        assert!(PropertyName::validate("namespace:").is_err());
+        assert!(Property::validate("namespace:").is_err());
 
         // Quotes (Lua injection risk)
-        assert!(PropertyName::validate("ns:\"bad\"").is_err());
+        assert!(Property::validate("ns:\"bad\"").is_err());
 
         // Backslash
-        assert!(PropertyName::validate("ns:bad\\prop").is_err());
+        assert!(Property::validate("ns:bad\\prop").is_err());
 
         // Spaces
-        assert!(PropertyName::validate("ns:bad prop").is_err());
+        assert!(Property::validate("ns:bad prop").is_err());
     }
 
     #[test]
@@ -150,12 +147,12 @@ mod tests {
         // Just under the limit should work (with colon for valid format)
         let long_ns = "a".repeat(MAX_PROPERTY_NAME_LEN - 2);
         let long_name = format!("{}:b", long_ns);
-        assert!(PropertyName::validate(&long_name).is_ok());
+        assert!(Property::validate(&long_name).is_ok());
 
         // Over the limit should fail
         let too_long_ns = "a".repeat(MAX_PROPERTY_NAME_LEN);
         let too_long = format!("{}:b", too_long_ns);
-        let err = PropertyName::validate(&too_long).unwrap_err();
-        assert!(matches!(err, InvalidPropertyName::TooLong { .. }));
+        let err = Property::validate(&too_long).unwrap_err();
+        assert!(matches!(err, InvalidProperty::TooLong { .. }));
     }
 }

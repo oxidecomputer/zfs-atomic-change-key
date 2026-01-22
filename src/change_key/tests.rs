@@ -37,7 +37,7 @@ fn test_properties_to_lua_table_multiple() {
 #[test]
 fn test_key_material_hex() {
     let bytes = [0x12; 32];
-    let key = KeyMaterial::hex(bytes);
+    let key = Key::hex(bytes);
     assert_eq!(key.expose_secret(), &bytes);
     assert_eq!(key.format(), KeyFormat::Hex);
 }
@@ -45,49 +45,49 @@ fn test_key_material_hex() {
 #[test]
 fn test_key_material_raw() {
     let bytes = [0x34; 32];
-    let key = KeyMaterial::raw(bytes);
+    let key = Key::raw(bytes);
     assert_eq!(key.expose_secret(), &bytes);
     assert_eq!(key.format(), KeyFormat::Raw);
 }
 
 #[test]
 fn test_key_material_passphrase_valid() {
-    let key = KeyMaterial::passphrase("secure-passphrase").unwrap();
+    let key = Key::passphrase("secure-passphrase").unwrap();
     assert_eq!(key.format(), KeyFormat::Passphrase);
 }
 
 #[test]
 fn test_key_material_passphrase_too_short() {
-    let result = KeyMaterial::passphrase("short");
+    let result = Key::passphrase("short");
     assert!(result.is_err());
 }
 
 #[test]
 fn test_key_material_passphrase_too_long() {
-    let result = KeyMaterial::passphrase("a".repeat(513));
+    let result = Key::passphrase("a".repeat(513));
     assert!(result.is_err());
 }
 
 #[test]
 fn test_key_material_passphrase_min_length() {
-    let key = KeyMaterial::passphrase("12345678").unwrap(); // exactly 8
+    let key = Key::passphrase("12345678").unwrap(); // exactly 8
     assert_eq!(key.format(), KeyFormat::Passphrase);
 }
 
 #[test]
 fn test_key_material_passphrase_max_length() {
-    let key = KeyMaterial::passphrase("a".repeat(512)).unwrap();
+    let key = Key::passphrase("a".repeat(512)).unwrap();
     assert_eq!(key.format(), KeyFormat::Passphrase);
 }
 
 #[test]
 fn test_key_material_debug_redacted() {
-    let key = KeyMaterial::hex([0u8; 32]);
+    let key = Key::hex([0u8; 32]);
     let debug = format!("{:?}", key);
     assert!(debug.contains("REDACTED"));
     assert!(!debug.contains("0000"));
 
-    let key = KeyMaterial::passphrase("my-secret-pass").unwrap();
+    let key = Key::passphrase("my-secret-pass").unwrap();
     let debug = format!("{:?}", key);
     assert!(debug.contains("REDACTED"));
     assert!(!debug.contains("my-secret-pass"));
@@ -95,7 +95,7 @@ fn test_key_material_debug_redacted() {
 
 #[test]
 fn test_key_material_to_lua_string_hex() {
-    let key = KeyMaterial::hex([0xAB; 32]);
+    let key = Key::hex([0xAB; 32]);
     let lua = key.to_lua_string();
     // Should be 64 hex characters
     assert_eq!(lua.len(), 64);
@@ -107,7 +107,7 @@ fn test_key_material_to_lua_string_hex() {
 
 #[test]
 fn test_key_material_to_lua_string_raw() {
-    let key = KeyMaterial::raw([
+    let key = Key::raw([
         0x00, 0x01, 0x02, 0xFF, 0xFE, 0xFD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0,
     ]);
@@ -118,14 +118,14 @@ fn test_key_material_to_lua_string_raw() {
 
 #[test]
 fn test_key_material_to_lua_string_passphrase() {
-    let key = KeyMaterial::passphrase("my-passphrase").unwrap();
+    let key = Key::passphrase("my-passphrase").unwrap();
     let lua = key.to_lua_string();
     assert_eq!(lua, "my-passphrase");
 }
 
 #[test]
 fn test_key_material_to_lua_string_passphrase_escapes() {
-    let key = KeyMaterial::passphrase("pass\"word\\test\n").unwrap();
+    let key = Key::passphrase("pass\"word\\test\n").unwrap();
     let lua = key.to_lua_string();
     assert!(lua.contains("\\\""));
     assert!(lua.contains("\\\\"));
@@ -141,20 +141,20 @@ fn test_key_format_as_str() {
 
 #[test]
 fn test_change_key_builder_hex() {
-    let dataset = DatasetName::new("tank/test").unwrap();
-    let key = KeyMaterial::hex([0xAA; 32]);
+    let dataset = Dataset::new("tank/test").unwrap();
+    let key = Key::hex([0xAA; 32]);
     let builder = dataset.change_key(key);
     // Builder stores the dataset and key correctly
     let debug = format!("{:?}", builder);
     assert!(debug.contains("tank/test"));
-    assert!(debug.contains("KeyMaterial::Hex"));
+    assert!(debug.contains("Key::Hex"));
 }
 
 #[test]
 fn test_change_key_builder_with_property() {
-    let dataset = DatasetName::new("tank/test").unwrap();
+    let dataset = Dataset::new("tank/test").unwrap();
     let builder = dataset
-        .change_key(KeyMaterial::hex([0xAA; 32]))
+        .change_key(Key::hex([0xAA; 32]))
         .property("oxide:epoch", "1");
     let debug = format!("{:?}", builder);
     assert!(debug.contains("oxide:epoch"));
@@ -163,9 +163,9 @@ fn test_change_key_builder_with_property() {
 
 #[test]
 fn test_change_key_builder_with_properties() {
-    let dataset = DatasetName::new("tank/test").unwrap();
+    let dataset = Dataset::new("tank/test").unwrap();
     let builder = dataset
-        .change_key(KeyMaterial::hex([0xAA; 32]))
+        .change_key(Key::hex([0xAA; 32]))
         .properties([("oxide:epoch", "1"), ("oxide:key_id", "abc")]);
     let debug = format!("{:?}", builder);
     assert!(debug.contains("oxide:epoch"));
@@ -174,9 +174,9 @@ fn test_change_key_builder_with_properties() {
 
 #[test]
 fn test_change_key_builder_with_keylocation() {
-    let dataset = DatasetName::new("tank/test").unwrap();
+    let dataset = Dataset::new("tank/test").unwrap();
     let builder = dataset
-        .change_key(KeyMaterial::hex([0xAA; 32]))
+        .change_key(Key::hex([0xAA; 32]))
         .keylocation("file:///path/to/key");
     let debug = format!("{:?}", builder);
     assert!(debug.contains("file:///path/to/key"));
@@ -184,9 +184,9 @@ fn test_change_key_builder_with_keylocation() {
 
 #[test]
 fn test_change_key_builder_with_pbkdf2iters() {
-    let dataset = DatasetName::new("tank/test").unwrap();
+    let dataset = Dataset::new("tank/test").unwrap();
     let builder = dataset
-        .change_key(KeyMaterial::passphrase("my-passphrase").unwrap())
+        .change_key(Key::passphrase("my-passphrase").unwrap())
         .pbkdf2iters(500_000);
     let debug = format!("{:?}", builder);
     assert!(debug.contains("500000"));
@@ -194,18 +194,16 @@ fn test_change_key_builder_with_pbkdf2iters() {
 
 #[test]
 fn test_change_key_builder_with_load_key_first() {
-    let dataset = DatasetName::new("tank/test").unwrap();
-    let builder = dataset
-        .change_key(KeyMaterial::hex([0xAA; 32]))
-        .load_key_first();
+    let dataset = Dataset::new("tank/test").unwrap();
+    let builder = dataset.change_key(Key::hex([0xAA; 32])).load_key_first();
     let debug = format!("{:?}", builder);
     assert!(debug.contains("load_key_first: true"));
 }
 
 #[test]
 fn test_generate_lua_script_with_properties() {
-    let dataset = DatasetName::new("tank/test").unwrap();
-    let key = KeyMaterial::hex([
+    let dataset = Dataset::new("tank/test").unwrap();
+    let key = Key::hex([
         0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,
         0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
         0xcd, 0xef,
@@ -236,8 +234,8 @@ fn test_generate_lua_script_with_properties() {
 
 #[test]
 fn test_generate_lua_script_with_rollback_structure() {
-    let dataset = DatasetName::new("tank/rollback_test").unwrap();
-    let key = KeyMaterial::hex([0xAA; 32]);
+    let dataset = Dataset::new("tank/rollback_test").unwrap();
+    let key = Key::hex([0xAA; 32]);
     let properties = vec![
         ValidatedProperty {
             name: "oxide:epoch".to_string(),
@@ -291,8 +289,8 @@ fn test_generate_lua_script_with_rollback_structure() {
 
 #[test]
 fn test_generate_lua_script_rollback_structure() {
-    let dataset = DatasetName::new("tank/partial_rollback").unwrap();
-    let key = KeyMaterial::hex([0xBB; 32]);
+    let dataset = Dataset::new("tank/partial_rollback").unwrap();
+    let key = Key::hex([0xBB; 32]);
     let properties = vec![
         ValidatedProperty {
             name: "oxide:prop1".to_string(),
@@ -333,8 +331,8 @@ fn test_generate_lua_script_rollback_structure() {
 
 #[test]
 fn test_generate_lua_script_single_property() {
-    let dataset = DatasetName::new("tank/single").unwrap();
-    let key = KeyMaterial::hex([0xCC; 32]);
+    let dataset = Dataset::new("tank/single").unwrap();
+    let key = Key::hex([0xCC; 32]);
     let properties = vec![ValidatedProperty {
         name: "oxide:single".to_string(),
         value: "value".to_string(),
@@ -351,8 +349,8 @@ fn test_generate_lua_script_single_property() {
 
 #[test]
 fn test_generate_lua_script_raw_key_format() {
-    let dataset = DatasetName::new("tank/raw_key").unwrap();
-    let key = KeyMaterial::raw([0xDD; 32]);
+    let dataset = Dataset::new("tank/raw_key").unwrap();
+    let key = Key::raw([0xDD; 32]);
     let properties = vec![ValidatedProperty {
         name: "oxide:epoch".to_string(),
         value: "1".to_string(),
@@ -367,8 +365,8 @@ fn test_generate_lua_script_raw_key_format() {
 
 #[test]
 fn test_generate_lua_script_passphrase_key_format() {
-    let dataset = DatasetName::new("tank/passphrase_key").unwrap();
-    let key = KeyMaterial::passphrase("my-secure-passphrase").unwrap();
+    let dataset = Dataset::new("tank/passphrase_key").unwrap();
+    let key = Key::passphrase("my-secure-passphrase").unwrap();
     let properties = vec![ValidatedProperty {
         name: "oxide:epoch".to_string(),
         value: "1".to_string(),
@@ -389,8 +387,8 @@ fn test_generate_lua_script_passphrase_key_format() {
 
 #[test]
 fn test_snapshot_lua_single_property() {
-    let dataset = DatasetName::new("tank/encrypted").unwrap();
-    let key = KeyMaterial::hex([
+    let dataset = Dataset::new("tank/encrypted").unwrap();
+    let key = Key::hex([
         0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,
         0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
         0xcd, 0xef,
@@ -405,8 +403,8 @@ fn test_snapshot_lua_single_property() {
 
 #[test]
 fn test_snapshot_lua_multiple_properties() {
-    let dataset = DatasetName::new("rpool/encrypted/data").unwrap();
-    let key = KeyMaterial::hex([
+    let dataset = Dataset::new("rpool/encrypted/data").unwrap();
+    let key = Key::hex([
         0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,
         0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
         0xcd, 0xef,

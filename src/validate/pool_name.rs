@@ -11,22 +11,22 @@ use std::fmt;
 /// Pool names are extracted from dataset names and used for ZFS channel program
 /// execution. This type provides access to the pool name string.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PoolName(pub(crate) String);
+pub struct Pool(pub(crate) String);
 
-impl PoolName {
+impl Pool {
     /// Get the pool name as a string slice.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl fmt::Display for PoolName {
+impl fmt::Display for Pool {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
     }
 }
 
-impl AsRef<str> for PoolName {
+impl AsRef<str> for Pool {
     fn as_ref(&self) -> &str {
         &self.0
     }

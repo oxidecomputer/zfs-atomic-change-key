@@ -25,7 +25,7 @@ pub const MAX_PROPERTY_NAME_LEN: usize = 247;
 
 /// Error for invalid property names.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
-pub enum InvalidPropertyName {
+pub enum InvalidProperty {
     #[error("property name cannot be empty")]
     Empty,
 
@@ -44,7 +44,7 @@ pub enum InvalidPropertyName {
     EmptyNamespaceOrProperty { name: String },
 }
 
-impl InvalidPropertyName {
+impl InvalidProperty {
     pub(crate) fn empty() -> Self {
         Self::Empty
     }

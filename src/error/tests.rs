@@ -2,82 +2,82 @@ use super::*;
 use std::os::unix::process::ExitStatusExt;
 
 // =========================================================================
-// InvalidDatasetName Tests - Exact Message Matching
+// InvalidDataset Tests - Exact Message Matching
 // =========================================================================
 
 #[test]
 fn test_invalid_dataset_name_empty() {
-    let err = InvalidDatasetName::empty();
+    let err = InvalidDataset::empty();
     assert_eq!(err.to_string(), "dataset name cannot be empty");
-    assert!(matches!(err, InvalidDatasetName::Empty));
+    assert!(matches!(err, InvalidDataset::Empty));
 }
 
 #[test]
 fn test_invalid_dataset_name_invalid_char() {
-    let err = InvalidDatasetName::invalid_char("test\"ds", '"');
+    let err = InvalidDataset::invalid_char("test\"ds", '"');
     assert_eq!(
         err.to_string(),
         "dataset name 'test\"ds' contains invalid character '\"'"
     );
     assert!(matches!(
         err,
-        InvalidDatasetName::InvalidCharacter { ref name, c }
+        InvalidDataset::InvalidCharacter { ref name, c }
         if name == "test\"ds" && c == '"'
     ));
 }
 
 #[test]
 fn test_invalid_dataset_name_starts_or_ends_with_slash() {
-    let err = InvalidDatasetName::starts_or_ends_with_slash("/tank");
+    let err = InvalidDataset::starts_or_ends_with_slash("/tank");
     assert_eq!(
         err.to_string(),
         "dataset name '/tank' cannot start or end with '/'"
     );
     assert!(matches!(
         err,
-        InvalidDatasetName::StartsOrEndsWithSlash { ref name }
+        InvalidDataset::StartsOrEndsWithSlash { ref name }
         if name == "/tank"
     ));
 }
 
 #[test]
 fn test_invalid_dataset_name_consecutive_slashes() {
-    let err = InvalidDatasetName::consecutive_slashes("tank//data");
+    let err = InvalidDataset::consecutive_slashes("tank//data");
     assert_eq!(
         err.to_string(),
         "dataset name 'tank//data' cannot contain consecutive slashes"
     );
     assert!(matches!(
         err,
-        InvalidDatasetName::ConsecutiveSlashes { ref name }
+        InvalidDataset::ConsecutiveSlashes { ref name }
         if name == "tank//data"
     ));
 }
 
 #[test]
 fn test_invalid_dataset_name_is_snapshot() {
-    let err = InvalidDatasetName::is_snapshot("tank/data@snap");
+    let err = InvalidDataset::is_snapshot("tank/data@snap");
     assert_eq!(
         err.to_string(),
         "cannot change encryption key on snapshot 'tank/data@snap' (snapshots inherit encryption from their parent dataset)"
     );
     assert!(matches!(
         err,
-        InvalidDatasetName::IsSnapshot { ref name }
+        InvalidDataset::IsSnapshot { ref name }
         if name == "tank/data@snap"
     ));
 }
 
 #[test]
 fn test_invalid_dataset_name_is_bookmark() {
-    let err = InvalidDatasetName::is_bookmark("tank/data#bookmark");
+    let err = InvalidDataset::is_bookmark("tank/data#bookmark");
     assert_eq!(
         err.to_string(),
         "cannot change encryption key on bookmark 'tank/data#bookmark' (bookmarks are references, not datasets)"
     );
     assert!(matches!(
         err,
-        InvalidDatasetName::IsBookmark { ref name }
+        InvalidDataset::IsBookmark { ref name }
         if name == "tank/data#bookmark"
     ));
 }
@@ -88,49 +88,49 @@ fn test_invalid_dataset_name_is_bookmark() {
 
 #[test]
 fn test_invalid_property_name_empty() {
-    let err = InvalidPropertyName::empty();
+    let err = InvalidProperty::empty();
     assert_eq!(err.to_string(), "property name cannot be empty");
-    assert!(matches!(err, InvalidPropertyName::Empty));
+    assert!(matches!(err, InvalidProperty::Empty));
 }
 
 #[test]
 fn test_invalid_property_name_invalid_char() {
-    let err = InvalidPropertyName::invalid_char("ns:bad\"prop", '"');
+    let err = InvalidProperty::invalid_char("ns:bad\"prop", '"');
     assert_eq!(
         err.to_string(),
         "property name 'ns:bad\"prop' contains invalid character '\"'"
     );
     assert!(matches!(
         err,
-        InvalidPropertyName::InvalidCharacter { ref name, c }
+        InvalidProperty::InvalidCharacter { ref name, c }
         if name == "ns:bad\"prop" && c == '"'
     ));
 }
 
 #[test]
 fn test_invalid_property_name_missing_or_multiple_colons() {
-    let err = InvalidPropertyName::missing_or_multiple_colons("nocolon");
+    let err = InvalidProperty::missing_or_multiple_colons("nocolon");
     assert_eq!(
         err.to_string(),
         "property name 'nocolon' must be in 'namespace:property' format with exactly one colon"
     );
     assert!(matches!(
         err,
-        InvalidPropertyName::MissingOrMultipleColons { ref name }
+        InvalidProperty::MissingOrMultipleColons { ref name }
         if name == "nocolon"
     ));
 }
 
 #[test]
 fn test_invalid_property_name_empty_namespace_or_property() {
-    let err = InvalidPropertyName::empty_namespace_or_property(":property");
+    let err = InvalidProperty::empty_namespace_or_property(":property");
     assert_eq!(
         err.to_string(),
         "property name ':property' has empty namespace or property component"
     );
     assert!(matches!(
         err,
-        InvalidPropertyName::EmptyNamespaceOrProperty { ref name }
+        InvalidProperty::EmptyNamespaceOrProperty { ref name }
         if name == ":property"
     ));
 }
@@ -159,7 +159,7 @@ fn test_invalid_property_value_invalid_char() {
 
 #[test]
 fn test_execution_error_start() {
-    let err = ExecutionError::ExecutionStart {
+    let err = CommandError::ExecutionStart {
         command: "zfs list".to_string(),
         err: std::io::Error::new(std::io::ErrorKind::NotFound, "command not found"),
     };
@@ -184,7 +184,7 @@ fn test_execution_error_command_failure() {
         stdout: "".to_string(),
         stderr: "dataset is busy".to_string(),
     };
-    let err = ExecutionError::CommandFailure(Box::new(info));
+    let err = CommandError::CommandFailure(Box::new(info));
     let display = err.to_string();
     assert!(
         display.contains("Command [zfs destroy tank/test] failed"),
@@ -235,7 +235,7 @@ fn test_command_failure_info_display() {
 
 #[test]
 fn test_change_key_error_channel_program() {
-    let err = ChangeKeyError::channel_program(
+    let err = Error::channel_program(
         "tank/test",
         ChannelProgramError::OperationFailed {
             message: "Dataset does not exist".to_string(),
@@ -280,7 +280,7 @@ fn test_channel_program_error_zfs_error() {
 fn test_validation_error_property_name() {
     let err = ValidationError::PropertyName {
         name: "badname".to_string(),
-        source: InvalidPropertyName::missing_or_multiple_colons("badname"),
+        source: InvalidProperty::missing_or_multiple_colons("badname"),
     };
     assert!(err.to_string().contains("invalid property name 'badname'"));
 }
@@ -312,26 +312,26 @@ fn test_validation_error_too_many_properties() {
 
 #[test]
 fn test_error_equality() {
-    let err1 = InvalidDatasetName::empty();
-    let err2 = InvalidDatasetName::empty();
+    let err1 = InvalidDataset::empty();
+    let err2 = InvalidDataset::empty();
     assert_eq!(err1, err2);
 
-    let err3 = InvalidDatasetName::invalid_char("test", 'x');
-    let err4 = InvalidDatasetName::invalid_char("test", 'x');
+    let err3 = InvalidDataset::invalid_char("test", 'x');
+    let err4 = InvalidDataset::invalid_char("test", 'x');
     assert_eq!(err3, err4);
 
     assert_ne!(err1, err3);
 
-    let err5 = InvalidDatasetName::invalid_char("other", 'x');
+    let err5 = InvalidDataset::invalid_char("other", 'x');
     assert_ne!(err3, err5);
 
-    let err6 = InvalidDatasetName::invalid_char("test", 'y');
+    let err6 = InvalidDataset::invalid_char("test", 'y');
     assert_ne!(err3, err6);
 }
 
 #[test]
 fn test_error_clone() {
-    let err = InvalidDatasetName::invalid_char("test", '"');
+    let err = InvalidDataset::invalid_char("test", '"');
     let cloned = err.clone();
     assert_eq!(err, cloned);
 }

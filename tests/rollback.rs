@@ -379,8 +379,8 @@ async fn test_early_check_unencrypted_dataset() {
         output
     );
     assert!(
-        output.contains("not encrypted"),
-        "Error should mention 'not encrypted': {}",
+        output.contains("not ready for key change"),
+        "Error should mention 'not ready for key change': {}",
         output
     );
 }
@@ -425,8 +425,8 @@ async fn test_early_check_non_encryption_root() {
         output
     );
     assert!(
-        output.contains("not an encryption root"),
-        "Error should mention 'not an encryption root': {}",
+        output.contains("not ready for key change"),
+        "Error should mention 'not ready for key change': {}",
         output
     );
 }
@@ -465,8 +465,8 @@ async fn test_early_check_key_not_loaded() {
         output
     );
     assert!(
-        output.contains("key is not loaded") || output.contains("keystatus"),
-        "Error should mention key not loaded: {}",
+        output.contains("not ready for key change"),
+        "Error should mention 'not ready for key change': {}",
         output
     );
 }

@@ -56,7 +56,8 @@ mod validate;
 pub use change_key::{with_properties, EncryptionKey};
 pub use error::{
     ChangeKeyError, CommandFailureInfo, ExecutionError, InvalidDatasetName, InvalidPropertyName,
-    InvalidPropertyValue, MAX_DATASET_NAME_LEN, MAX_PROPERTY_NAME_LEN, MAX_PROPERTY_VALUE_LEN,
+    InvalidPropertyValue, MAX_DATASET_NAME_LEN, MAX_PROPERTIES, MAX_PROPERTY_NAME_LEN,
+    MAX_PROPERTY_VALUE_LEN,
 };
 pub use validate::{DatasetName, PropertyName, PropertyValue};
 

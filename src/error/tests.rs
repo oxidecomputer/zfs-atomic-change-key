@@ -336,6 +336,18 @@ fn test_validation_error_property_value() {
     assert!(err.to_string().contains("invalid property value"));
 }
 
+#[test]
+fn test_validation_error_too_many_properties() {
+    let err = ValidationError::TooManyProperties {
+        count: 15000,
+        max: 10000,
+    };
+    assert_eq!(
+        err.to_string(),
+        "too many properties (15000), maximum is 10000"
+    );
+}
+
 // =========================================================================
 // Error Equality Tests
 // =========================================================================

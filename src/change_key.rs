@@ -25,7 +25,7 @@
 //! validated to prevent Lua injection attacks.
 
 use crate::channel_program::{parse_channel_program_output, ERROR_MARKER, SUCCESS_MARKER};
-use crate::error::{ChangeKeyError, ValidationError};
+use crate::error::{ChangeKeyError, ValidationError, MAX_PROPERTIES};
 use crate::execute::{execute_with_stdin, zfs_change_key_command, zfs_program_command};
 use crate::validate::DatasetName;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -276,6 +276,14 @@ where
             })
         })
         .collect::<Result<Vec<_>, ChangeKeyError>>()?;
+
+    // Check property count limit to ensure channel program stays within resource limits
+    if properties.len() > MAX_PROPERTIES {
+        return Err(ChangeKeyError::validation(ValidationError::TooManyProperties {
+            count: properties.len(),
+            max: MAX_PROPERTIES,
+        }));
+    }
 
     // If no properties, use direct `zfs change-key` (simpler, no channel program overhead)
     if properties.is_empty() {

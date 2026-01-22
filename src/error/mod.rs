@@ -18,7 +18,7 @@ pub use dataset_name::{InvalidDatasetName, MAX_DATASET_NAME_LEN};
 pub use execution::{CommandFailureInfo, ExecutionError};
 pub use property_name::{InvalidPropertyName, MAX_PROPERTY_NAME_LEN};
 pub use property_value::{InvalidPropertyValue, MAX_PROPERTY_VALUE_LEN};
-pub use validation::ValidationError;
+pub use validation::{ValidationError, MAX_PROPERTIES};
 
 #[cfg(test)]
 mod tests;

@@ -221,12 +221,7 @@ fn generate_change_key_lua(
     // If no properties, generate a simpler script without rollback logic
     if properties.is_empty() {
         return format!(
-            concat!(
-                include_str!("lua/header_no_props.lua"),
-                include_str!("lua/verify_exists.lua"),
-                include_str!("lua/change_key.lua"),
-                include_str!("lua/return_success.lua"),
-            ),
+            include_str!("lua/change_key_simple.lua"),
             dataset = dataset,
             hex_key = hex_key,
             success_marker = success_marker,
@@ -240,28 +235,7 @@ fn generate_change_key_lua(
     let rollback_code = build_rollback_lua(properties);
 
     format!(
-        concat!(
-            include_str!("lua/header_with_props.lua"),
-            include_str!("lua/verify_exists.lua"),
-            r#"
--- Phase 1: Read current property values for potential rollback
-local saved_props = {{}}
-{read_properties_code}
--- Phase 2: Set all properties to new values
-{set_properties_code}
--- Phase 3: Change the encryption key (point of no return)
-err = zfs.sync.change_key(dataset, new_key, "hex")
-if err ~= 0 then
-    -- Key change failed - rollback all properties (best effort)
-{rollback_code}
-    return {{
-        [ERROR] = "Failed to change key",
-        error_code = err
-    }}
-end
-"#,
-            include_str!("lua/return_success.lua"),
-        ),
+        include_str!("lua/change_key_with_props.lua"),
         dataset = dataset,
         hex_key = hex_key,
         success_marker = success_marker,

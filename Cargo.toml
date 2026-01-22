@@ -18,3 +18,8 @@ proptest = "1.4"
 tempfile = "3"
 rand = "0.9"
 insta = "1.41"
+criterion = { version = "0.5", features = ["async_tokio"] }
+
+[[bench]]
+name = "key_rotation"
+harness = false

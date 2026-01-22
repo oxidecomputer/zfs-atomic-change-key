@@ -539,7 +539,7 @@ fn generate_change_key_lua(
     let keyformat = key.format().as_str();
 
     format!(
-        include_str!("lua/change_key_with_props.lua"),
+        include_str!("../lua/change_key_with_props.lua"),
         dataset = dataset.as_str(),
         new_key = key_lua,
         keyformat = keyformat,
@@ -657,7 +657,7 @@ pub mod test_helpers {
         };
 
         format!(
-            include_str!("lua/change_key_with_props.lua"),
+            include_str!("../lua/change_key_with_props.lua"),
             dataset = dataset,
             new_key = hex_key,
             keyformat = "hex",

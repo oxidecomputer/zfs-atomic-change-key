@@ -225,7 +225,7 @@ fn generate_change_key_lua(
 /// # Example
 ///
 /// ```no_run
-/// use zfs_atomic_change_key::{with_properties, EncryptionKey, DatasetName};
+/// use zfs_atomic_change_key::{DatasetName, EncryptionKey};
 ///
 /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 /// let key = EncryptionKey::from_hex(
@@ -233,7 +233,7 @@ fn generate_change_key_lua(
 /// )?;
 /// let dataset = DatasetName::new("tank/encrypted")?;
 ///
-/// with_properties(&dataset, &key, [
+/// zfs_atomic_change_key::with_properties(&dataset, &key, [
 ///     ("oxide:epoch", "2"),
 ///     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
 /// ]).await?;

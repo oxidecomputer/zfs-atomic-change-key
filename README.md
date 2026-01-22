@@ -17,7 +17,7 @@ This crate provides a secure, atomic way to rotate ZFS dataset encryption keys w
 ## Usage
 
 ```rust
-use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
+use zfs_atomic_change_key::{DatasetName, EncryptionKey};
 
 async fn rotate_key() -> Result<(), Box<dyn std::error::Error>> {
     let dataset = DatasetName::new("tank/secure-data")?;
@@ -26,7 +26,7 @@ async fn rotate_key() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     // Rotate the key atomically with property updates
-    with_properties(&dataset, &new_key, [
+    zfs_atomic_change_key::with_properties(&dataset, &new_key, [
         ("oxide:epoch", "2"),
         ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
     ]).await?;
@@ -37,20 +37,23 @@ async fn rotate_key() -> Result<(), Box<dyn std::error::Error>> {
 ### Key-only rotation (no properties)
 
 ```rust
-// Pass an empty slice if you only want to change the key
-with_properties(&dataset, &new_key, &[]).await?;
+// Pass an empty array if you only want to change the key
+let no_props: [(&str, &str); 0] = [];
+zfs_atomic_change_key::with_properties(&dataset, &new_key, no_props).await?;
 ```
+
+When no properties are provided, the crate uses a direct `zfs change-key` command instead of a channel program, which is simpler and faster.
 
 ## How It Works
 
-The crate generates a Lua channel program that executes in the ZFS kernel context:
+When properties are included, the crate generates a Lua channel program that executes in the ZFS kernel context:
 
 1. **Read phase**: Save current property values for potential rollback
 2. **Set phase**: Update all properties to new values (with partial rollback on failure)
 3. **Key change**: Change the encryption key (point of no return)
 4. **Success**: Return success if all operations complete
 
-If any step fails, previously-set properties are rolled back to their original values.
+If any step fails, previously-set properties are rolled back to their original values. Note that the key change itself cannot be rolled back once it succeeds—it is the final, atomic commit point.
 
 ## Security
 
@@ -65,9 +68,10 @@ If any step fails, previously-set properties are rolled back to their original v
 
 All inputs are validated before being embedded in Lua scripts:
 
-- **Dataset names**: Must match ZFS naming rules, max 256 characters
-- **Property names**: Must be in `namespace:property` format, max 256 characters
-- **Property values**: No quotes, backslashes, or control characters, max 8192 characters
+- **Dataset names**: Must match ZFS naming rules, no snapshots (`@`) or bookmarks (`#`), max 255 bytes
+- **Property names**: Must be in `namespace:property` format, max 247 bytes (reduced from ZFS's 255-byte limit to accommodate internal `$inherit` suffix)
+- **Property values**: No quotes, backslashes, brackets, or control characters; UTF-8 supported; max 8191 bytes
+- **Property count**: Maximum 4096 properties per operation (ensures channel program stays within 100MB memory limit)
 
 ## Requirements
 

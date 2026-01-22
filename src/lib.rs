@@ -18,7 +18,7 @@
 //! # Example
 //!
 //! ```no_run
-//! use zfs_atomic_change_key::{with_properties, DatasetName, EncryptionKey};
+//! use zfs_atomic_change_key::{DatasetName, EncryptionKey};
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let dataset = DatasetName::new("tank/secure-data")?;
@@ -27,7 +27,7 @@
 //! )?;
 //!
 //! // Rotate the key atomically with property updates
-//! with_properties(&dataset, &new_key, [
+//! zfs_atomic_change_key::with_properties(&dataset, &new_key, [
 //!     ("oxide:epoch", "2"),
 //!     ("oxide:rotated_at", "2024-01-15T12:00:00Z"),
 //! ]).await?;

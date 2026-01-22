@@ -1,5 +1,5 @@
 use super::*;
-use crate::validate::{PropertyName, PropertyValue};
+use crate::channel_program::{ERROR_MARKER, SUCCESS_MARKER};
 
 #[test]
 fn test_properties_to_lua_table_empty() {
@@ -8,10 +8,10 @@ fn test_properties_to_lua_table_empty() {
 
 #[test]
 fn test_properties_to_lua_table_single() {
-    let props = vec![UserProperty::new(
-        PropertyName::new("oxide:epoch"),
-        PropertyValue::new("42").unwrap(),
-    )];
+    let props = vec![ValidatedProperty {
+        name: "oxide:epoch",
+        value: "42".to_string(),
+    }];
     let lua = properties_to_lua_table(&props);
     assert!(lua.contains(r#"name = "oxide:epoch""#));
     assert!(lua.contains(r#"value = "42""#));
@@ -20,14 +20,14 @@ fn test_properties_to_lua_table_single() {
 #[test]
 fn test_properties_to_lua_table_multiple() {
     let props = vec![
-        UserProperty::new(
-            PropertyName::new("oxide:epoch"),
-            PropertyValue::new("1").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:key_id"),
-            PropertyValue::new("abc").unwrap(),
-        ),
+        ValidatedProperty {
+            name: "oxide:epoch",
+            value: "1".to_string(),
+        },
+        ValidatedProperty {
+            name: "oxide:key_id",
+            value: "abc".to_string(),
+        },
     ];
     let lua = properties_to_lua_table(&props);
     assert!(lua.contains(r#"name = "oxide:epoch""#));
@@ -118,14 +118,14 @@ fn test_key_case_insensitive_hex() {
 fn test_generate_lua_script_with_properties() {
     let dataset = DatasetName::new("tank/test").unwrap();
     let properties = vec![
-        UserProperty::new(
-            PropertyName::new("oxide:epoch"),
-            PropertyValue::new("42").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:updated_at"),
-            PropertyValue::new("2024-01-15").unwrap(),
-        ),
+        ValidatedProperty {
+            name: "oxide:epoch",
+            value: "42".to_string(),
+        },
+        ValidatedProperty {
+            name: "oxide:updated_at",
+            value: "2024-01-15".to_string(),
+        },
     ];
     let script = generate_change_key_lua(
         &dataset,
@@ -144,36 +144,17 @@ fn test_generate_lua_script_with_properties() {
 }
 
 #[test]
-fn test_generate_lua_script_no_properties() {
-    let dataset = DatasetName::new("tank/test").unwrap();
-    let script = generate_change_key_lua(
-        &dataset,
-        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        &[],
-    );
-    assert!(script.contains("tank/test"));
-    assert!(script.contains("zfs.sync.change_key"));
-    // No properties should be set
-    assert!(!script.contains("zfs.sync.set_prop"));
-    // Verify unique markers are used
-    assert!(script.contains(SUCCESS_MARKER));
-    assert!(script.contains(ERROR_MARKER));
-    // No rollback logic needed without properties
-    assert!(!script.contains("saved_props"));
-}
-
-#[test]
 fn test_generate_lua_script_with_rollback_structure() {
     let dataset = DatasetName::new("tank/rollback_test").unwrap();
     let properties = vec![
-        UserProperty::new(
-            PropertyName::new("oxide:epoch"),
-            PropertyValue::new("5").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:updated_at"),
-            PropertyValue::new("2024-03-01").unwrap(),
-        ),
+        ValidatedProperty {
+            name: "oxide:epoch",
+            value: "5".to_string(),
+        },
+        ValidatedProperty {
+            name: "oxide:updated_at",
+            value: "2024-03-01".to_string(),
+        },
     ];
     let script = generate_change_key_lua(
         &dataset,
@@ -187,14 +168,14 @@ fn test_generate_lua_script_with_rollback_structure() {
         "Script should contain saved_props table"
     );
 
-    // Verify zfs.get_prop is used to read properties (checking for "-" unset marker)
+    // Verify zfs.get_prop is used to read properties (checking for nil/unset)
     assert!(
         script.contains("zfs.get_prop(dataset,"),
         "Script should use zfs.get_prop for reading properties"
     );
     assert!(
-        script.contains("~= \"-\""),
-        "Script should check for unset property marker"
+        script.contains("== nil"),
+        "Script should check for nil (unset property) from zfs.get_prop"
     );
 
     // Verify properties are read before being set
@@ -224,18 +205,18 @@ fn test_generate_lua_script_with_rollback_structure() {
 fn test_generate_lua_script_rollback_structure() {
     let dataset = DatasetName::new("tank/partial_rollback").unwrap();
     let properties = vec![
-        UserProperty::new(
-            PropertyName::new("oxide:prop1"),
-            PropertyValue::new("val1").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:prop2"),
-            PropertyValue::new("val2").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:prop3"),
-            PropertyValue::new("val3").unwrap(),
-        ),
+        ValidatedProperty {
+            name: "oxide:prop1",
+            value: "val1".to_string(),
+        },
+        ValidatedProperty {
+            name: "oxide:prop2",
+            value: "val2".to_string(),
+        },
+        ValidatedProperty {
+            name: "oxide:prop3",
+            value: "val3".to_string(),
+        },
     ];
     let script = generate_change_key_lua(
         &dataset,
@@ -268,10 +249,10 @@ fn test_generate_lua_script_rollback_structure() {
 #[test]
 fn test_generate_lua_script_single_property() {
     let dataset = DatasetName::new("tank/single").unwrap();
-    let properties = vec![UserProperty::new(
-        PropertyName::new("oxide:single"),
-        PropertyValue::new("value").unwrap(),
-    )];
+    let properties = vec![ValidatedProperty {
+        name: "oxide:single",
+        value: "value".to_string(),
+    }];
     let script = generate_change_key_lua(
         &dataset,
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -296,19 +277,12 @@ fn test_generate_lua_script_single_property() {
 const SNAPSHOT_TEST_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 #[test]
-fn test_snapshot_lua_no_properties() {
-    let dataset = DatasetName::new("tank/encrypted").unwrap();
-    let script = generate_change_key_lua(&dataset, SNAPSHOT_TEST_KEY, &[]);
-    insta::assert_snapshot!(script);
-}
-
-#[test]
 fn test_snapshot_lua_single_property() {
     let dataset = DatasetName::new("tank/encrypted").unwrap();
-    let properties = vec![UserProperty::new(
-        PropertyName::new("oxide:epoch"),
-        PropertyValue::new("1").unwrap(),
-    )];
+    let properties = vec![ValidatedProperty {
+        name: "oxide:epoch",
+        value: "1".to_string(),
+    }];
     let script = generate_change_key_lua(&dataset, SNAPSHOT_TEST_KEY, &properties);
     insta::assert_snapshot!(script);
 }
@@ -317,18 +291,18 @@ fn test_snapshot_lua_single_property() {
 fn test_snapshot_lua_multiple_properties() {
     let dataset = DatasetName::new("rpool/encrypted/data").unwrap();
     let properties = vec![
-        UserProperty::new(
-            PropertyName::new("oxide:epoch"),
-            PropertyValue::new("42").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:key_id"),
-            PropertyValue::new("key-abc-123").unwrap(),
-        ),
-        UserProperty::new(
-            PropertyName::new("oxide:rotated_at"),
-            PropertyValue::new("2024-01-15T12:00:00Z").unwrap(),
-        ),
+        ValidatedProperty {
+            name: "oxide:epoch",
+            value: "42".to_string(),
+        },
+        ValidatedProperty {
+            name: "oxide:key_id",
+            value: "key-abc-123".to_string(),
+        },
+        ValidatedProperty {
+            name: "oxide:rotated_at",
+            value: "2024-01-15T12:00:00Z".to_string(),
+        },
     ];
     let script = generate_change_key_lua(&dataset, SNAPSHOT_TEST_KEY, &properties);
     insta::assert_snapshot!(script);

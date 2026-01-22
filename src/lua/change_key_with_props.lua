@@ -16,19 +16,30 @@ if not zfs.exists(dataset) then
 end
 
 -- Phase 1: Read current property values for potential rollback
+-- Note: zfs.get_prop returns nil for unset properties (not "-" like CLI)
+-- We use a marker table to distinguish "was nil" from "not saved yet"
 local saved_props = {{}}
+local was_unset = {{}}
 for _, prop in ipairs(props) do
     local val = zfs.get_prop(dataset, prop.name)
-    if val ~= "-" then
+    if val == nil then
+        was_unset[prop.name] = true
+    else
         saved_props[prop.name] = val
     end
 end
 
 -- Rollback helper: restore properties from saved_props (best effort)
+-- For properties that were previously unset, use inherit to remove them.
 local function rollback(up_to_index)
     for j = 1, up_to_index do
-        if saved_props[props[j].name] then
-            zfs.sync.set_prop(dataset, props[j].name, saved_props[props[j].name])
+        local name = props[j].name
+        if was_unset[name] then
+            -- Property was unset before; use inherit to remove it
+            zfs.sync.inherit(dataset, name)
+        elseif saved_props[name] then
+            -- Property had a value; restore it
+            zfs.sync.set_prop(dataset, name, saved_props[name])
         end
     end
 end

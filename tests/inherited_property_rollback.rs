@@ -28,34 +28,33 @@ use zfs_atomic_change_key::{Dataset, Key};
 #[tokio::test]
 #[ignore]
 async fn test_rollback_preserves_inherited_property() {
+    // --- Setup: Create test pool ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
 
-    // Create parent encrypted dataset
+    // --- Setup: Create parent with local property ---
     let parent_name = format!("{}/parent", pool.name());
     let parent = Dataset::new(&parent_name).unwrap();
     let key1 = Key::hex([0x11; 32]);
     zfs_create_encrypted(&parent, &key1).expect("Failed to create parent dataset");
-
-    // Set a property on the parent - children will inherit this
     zfs_set_property(&parent, "oxide:inherited_prop", "parent_value")
         .expect("Failed to set property on parent");
 
-    // Verify parent has the property locally
+    // --- Setup: Verify parent property is local ---
     let (parent_value, parent_source) =
         zfs_get_property_with_source(&parent, "oxide:inherited_prop")
             .expect("Failed to get parent property");
     assert_eq!(parent_value, "parent_value");
     assert_eq!(parent_source, "local", "Parent property should be local");
 
-    // Create child encrypted dataset - it will inherit the property
+    // --- Setup: Create child that inherits property ---
     let child_name = format!("{}/parent/child", pool.name());
     let child = Dataset::new(&child_name).unwrap();
     let child_key = Key::hex([0x22; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
 
-    // Verify child inherits the property (not local!)
+    // --- Setup: Verify child property is inherited ---
     let (child_value, child_source) = zfs_get_property_with_source(&child, "oxide:inherited_prop")
         .expect("Failed to get child property");
     assert_eq!(
@@ -74,7 +73,7 @@ async fn test_rollback_preserves_inherited_property() {
         child_value, child_source
     );
 
-    // Now attempt a key change on the child that will FAIL
+    // --- Setup: Build script with invalid key to trigger rollback ---
     // We use an invalid key format (too short) to trigger failure at change_key phase
     // AFTER the properties have been set, exercising the rollback path
     let invalid_key_hex = "aa"; // Too short - will fail at change_key
@@ -87,7 +86,7 @@ async fn test_rollback_preserves_inherited_property() {
         ],
     );
 
-    // Execute the channel program - it should fail
+    // --- Action: Execute failing operation ---
     let result = execute_channel_program(pool.name(), &script);
     assert!(result.is_ok(), "Channel program should complete execution");
     let output = result.unwrap();
@@ -97,8 +96,7 @@ async fn test_rollback_preserves_inherited_property() {
         output
     );
 
-    // === CRITICAL CHECK ===
-    // After rollback, the property should STILL BE INHERITED, not local!
+    // --- Verify: Property inheritance preserved after rollback ---
     let (final_value, final_source) = zfs_get_property_with_source(&child, "oxide:inherited_prop")
         .expect("Failed to get child property after rollback");
 
@@ -137,11 +135,12 @@ async fn test_rollback_preserves_inherited_property() {
 #[tokio::test]
 #[ignore]
 async fn test_rollback_handles_all_property_sources_correctly() {
+    // --- Setup: Create test pool ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
 
-    // Create parent with a property
+    // --- Setup: Create parent with inheritable property ---
     let parent_name = format!("{}/parent2", pool.name());
     let parent = Dataset::new(&parent_name).unwrap();
     let parent_key = Key::hex([0xAA; 32]);
@@ -149,17 +148,15 @@ async fn test_rollback_handles_all_property_sources_correctly() {
     zfs_set_property(&parent, "oxide:from_parent", "inherited_value")
         .expect("Failed to set parent property");
 
-    // Create child
+    // --- Setup: Create child with mixed property sources ---
     let child_name = format!("{}/parent2/child2", pool.name());
     let child = Dataset::new(&child_name).unwrap();
     let child_key = Key::hex([0xBB; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child");
-
-    // Set a LOCAL property on the child
     zfs_set_property(&child, "oxide:local_prop", "local_value")
         .expect("Failed to set local property");
 
-    // Verify initial state:
+    // --- Setup: Verify initial property sources ---
     // - oxide:from_parent is INHERITED
     // - oxide:local_prop is LOCAL
     // - oxide:unset_prop is UNSET (-)
@@ -182,8 +179,7 @@ async fn test_rollback_handles_all_property_sources_correctly() {
     println!("oxide:local_prop - source: {}", local_source);
     println!("oxide:unset_prop - value: {}", unset_value);
 
-    // Attempt operation that will fail and trigger rollback
-    // Use invalid key format to trigger failure at change_key phase
+    // --- Action: Attempt failing operation that triggers rollback ---
     let invalid_key_hex = "bb"; // Too short - will fail at change_key
     let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
         &child_name,
@@ -201,7 +197,7 @@ async fn test_rollback_handles_all_property_sources_correctly() {
         "Operation should fail"
     );
 
-    // Check final state after rollback
+    // --- Verify: Collect final state ---
     let (final_inherited_value, final_inherited_source) =
         zfs_get_property_with_source(&child, "oxide:from_parent")
             .expect("Failed to get inherited prop after rollback");
@@ -226,9 +222,7 @@ async fn test_rollback_handles_all_property_sources_correctly() {
         final_unset_value, final_unset_source
     );
 
-    // Verify rollback handled each case correctly:
-
-    // 1. Inherited property should STILL be inherited (not local!)
+    // === Scenario 1: Inherited property stays inherited ===
     assert_eq!(
         final_inherited_value, "inherited_value",
         "Inherited value should be restored"
@@ -239,7 +233,7 @@ async fn test_rollback_handles_all_property_sources_correctly() {
         final_inherited_source
     );
 
-    // 2. Local property should be restored to local value
+    // === Scenario 2: Local property restored ===
     assert_eq!(
         final_local_value, "local_value",
         "Local value should be restored"
@@ -249,7 +243,7 @@ async fn test_rollback_handles_all_property_sources_correctly() {
         "Local property should remain local"
     );
 
-    // 3. Unset property should remain unset
+    // === Scenario 3: Unset property remains unset ===
     assert_eq!(final_unset_value, "-", "Unset property should remain unset");
 }
 
@@ -260,27 +254,26 @@ async fn test_rollback_handles_all_property_sources_correctly() {
 #[tokio::test]
 #[ignore]
 async fn test_channel_program_get_prop_returns_source() {
+    // --- Setup: Create test pool ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
 
-    // Create parent with property
+    // --- Setup: Create parent with inheritable property ---
     let parent_name = format!("{}/diag_parent", pool.name());
     let parent = Dataset::new(&parent_name).unwrap();
     let parent_key = Key::hex([0x11; 32]);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent");
     zfs_set_property(&parent, "oxide:test", "parent_set_this").expect("Failed to set property");
 
-    // Create child (inherits property)
+    // --- Setup: Create child with inherited + local properties ---
     let child_name = format!("{}/diag_parent/diag_child", pool.name());
     let child = Dataset::new(&child_name).unwrap();
     let child_key = Key::hex([0x22; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child");
-
-    // Set a local property on child
     zfs_set_property(&child, "oxide:local", "child_set_this").expect("Failed to set local prop");
 
-    // Run a diagnostic channel program to check what zfs.get_prop returns
+    // --- Action: Run diagnostic channel program ---
     let script = format!(
         r#"
         local dataset = "{child}"
@@ -310,6 +303,7 @@ async fn test_channel_program_get_prop_returns_source() {
         parent = parent_name
     );
 
+    // --- Verify: Inspect channel program output ---
     let result = execute_channel_program(pool.name(), &script).expect("Channel program failed");
     println!("=== CHANNEL PROGRAM OUTPUT ===");
     println!("{}", result);
@@ -333,27 +327,26 @@ async fn test_channel_program_get_prop_returns_source() {
 #[tokio::test]
 #[ignore]
 async fn test_rollback_restores_inheritance_even_when_set_to_same_value() {
+    // --- Setup: Create test pool ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
 
-    // Create parent encrypted dataset with a property
+    // --- Setup: Create parent with inheritable property ---
     let parent_name = format!("{}/same_val_parent", pool.name());
     let parent = Dataset::new(&parent_name).unwrap();
     let parent_key = Key::hex([0x55; 32]);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent dataset");
-
-    // Set a property on the parent
     zfs_set_property(&parent, "oxide:same_value_rollback", "inherited_value")
         .expect("Failed to set property on parent");
 
-    // Create child encrypted dataset - it will inherit the property
+    // --- Setup: Create child that inherits property ---
     let child_name = format!("{}/same_val_parent/same_val_child", pool.name());
     let child = Dataset::new(&child_name).unwrap();
     let child_key = Key::hex([0x66; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
 
-    // Verify child inherits the property initially
+    // --- Setup: Verify child inherits the property initially ---
     let (initial_value, initial_source) =
         zfs_get_property_with_source(&child, "oxide:same_value_rollback")
             .expect("Failed to get child property");
@@ -370,7 +363,7 @@ async fn test_rollback_restores_inheritance_even_when_set_to_same_value() {
         initial_value, initial_source
     );
 
-    // Attempt a key change that will FAIL, setting the property to the SAME value
+    // --- Action: Attempt failing key change with same property value ---
     let invalid_key_hex = "aa"; // Too short - will fail at change_key
     let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
         &child_name,
@@ -381,7 +374,6 @@ async fn test_rollback_restores_inheritance_even_when_set_to_same_value() {
         ],
     );
 
-    // Execute the channel program - should fail and trigger rollback
     let result = execute_channel_program(pool.name(), &script);
     assert!(result.is_ok(), "Channel program should complete execution");
     let output = result.unwrap();
@@ -391,7 +383,7 @@ async fn test_rollback_restores_inheritance_even_when_set_to_same_value() {
         output
     );
 
-    // After rollback, the property should be INHERITED again (not local)
+    // --- Verify: Property still inherited after rollback ---
     let (final_value, final_source) =
         zfs_get_property_with_source(&child, "oxide:same_value_rollback")
             .expect("Failed to get child property after rollback");
@@ -430,27 +422,26 @@ async fn test_rollback_restores_inheritance_even_when_set_to_same_value() {
 #[tokio::test]
 #[ignore]
 async fn test_setting_inherited_value_makes_property_local() {
+    // --- Setup: Create test pool ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
 
-    // Create parent encrypted dataset with a property
+    // --- Setup: Create parent with inheritable property ---
     let parent_name = format!("{}/local_parent", pool.name());
     let parent = Dataset::new(&parent_name).unwrap();
     let parent_key = Key::hex([0x33; 32]);
     zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent dataset");
-
-    // Set a property on the parent
     zfs_set_property(&parent, "oxide:same_value_test", "the_value")
         .expect("Failed to set property on parent");
 
-    // Create child encrypted dataset - it will inherit the property
+    // --- Setup: Create child that inherits property ---
     let child_name = format!("{}/local_parent/local_child", pool.name());
     let child = Dataset::new(&child_name).unwrap();
     let child_key = Key::hex([0x44; 32]);
     zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
 
-    // Verify child inherits the property initially
+    // --- Setup: Verify child inherits the property initially ---
     let (initial_value, initial_source) =
         zfs_get_property_with_source(&child, "oxide:same_value_test")
             .expect("Failed to get child property");
@@ -470,7 +461,7 @@ async fn test_setting_inherited_value_makes_property_local() {
         initial_value, initial_source
     );
 
-    // Now perform a SUCCESSFUL key change that sets the property to the SAME value
+    // --- Action: Perform successful key change with same property value ---
     let new_key_hex = "55".repeat(32); // Valid 32-byte key
     let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
         &child_name,
@@ -481,7 +472,6 @@ async fn test_setting_inherited_value_makes_property_local() {
         ],
     );
 
-    // Execute the channel program - should succeed
     let result = execute_channel_program(pool.name(), &script);
     assert!(result.is_ok(), "Channel program should complete execution");
     let output = result.unwrap();
@@ -491,8 +481,7 @@ async fn test_setting_inherited_value_makes_property_local() {
         output
     );
 
-    // After successful operation, the property should now be LOCAL (not inherited)
-    // even though the value is the same
+    // --- Verify: Property is now local (not inherited) ---
     let (final_value, final_source) = zfs_get_property_with_source(&child, "oxide:same_value_test")
         .expect("Failed to get child property after key change");
 

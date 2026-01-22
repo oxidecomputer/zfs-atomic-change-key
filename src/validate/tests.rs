@@ -1,3 +1,18 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Property-based (fuzz) tests for input validation.
+//!
+//! These tests use proptest to verify:
+//! - Validation functions never panic on arbitrary input
+//! - Dangerous characters (injection payloads) are always rejected
+//! - Valid input formats are correctly accepted
+//!
+//! Security against Lua/shell injection is guaranteed by the VALIDATION
+//! layer rejecting dangerous inputs, NOT by output escaping. These tests
+//! verify that security-critical validation rules hold for all inputs.
+
 use super::*;
 use proptest::prelude::*;
 
@@ -39,7 +54,11 @@ proptest! {
         prop in "[a-z][a-z0-9_-]{0,10}"
     ) {
         let name = format!("{ns}:{prop}");
-        prop_assert!(Property::validate(&name).is_ok(), "Should accept: {}", name);
+        prop_assert!(
+            Property::validate(&name).is_ok(),
+            "Valid namespace:property format should be accepted: '{}'",
+            name
+        );
     }
 
     /// Injection characters must always be rejected in property names.
@@ -52,8 +71,9 @@ proptest! {
             let malicious = format!("{ns}:{injection}{prop}");
             prop_assert!(
                 Property::validate(&malicious).is_err(),
-                "Should reject '{}' in property name",
-                injection.escape_debug()
+                "Security: injection character '{}' must be rejected in property name '{}'",
+                injection.escape_debug(),
+                malicious.escape_debug()
             );
         }
     }
@@ -102,8 +122,9 @@ proptest! {
             let malicious = format!("{prefix}{ctrl}{suffix}");
             prop_assert!(
                 PropertyValue::new(&malicious).is_err(),
-                "Should reject control char {:?}",
-                ctrl
+                "Security: control character {:?} (U+{:04X}) must be rejected in property value",
+                ctrl,
+                *ctrl as u32
             );
         }
     }
@@ -154,7 +175,7 @@ proptest! {
             let malicious = format!("tank/{}{}{}", prefix, payload, suffix);
             prop_assert!(
                 Dataset::new(&malicious).is_err(),
-                "Injection payload must be rejected in dataset name: {:?}",
+                "Security: Lua/shell injection payload must be rejected in dataset name: {:?}",
                 payload
             );
         }
@@ -181,7 +202,7 @@ proptest! {
             let malicious = format!("{}{}{}", prefix, payload, suffix);
             prop_assert!(
                 PropertyValue::new(&malicious).is_err(),
-                "Injection payload must be rejected in property value: {:?}",
+                "Security: Lua/shell injection payload must be rejected in property value: {:?}",
                 payload
             );
         }
@@ -206,7 +227,7 @@ proptest! {
             let malicious = format!("{}:{}", ns, payload);
             prop_assert!(
                 Property::validate(&malicious).is_err(),
-                "Injection payload must be rejected in property name: {:?}",
+                "Security: Lua/shell injection payload must be rejected in property name: {:?}",
                 payload
             );
         }

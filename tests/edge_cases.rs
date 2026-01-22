@@ -20,6 +20,7 @@ use zfs_atomic_change_key::{Dataset, Key};
 #[tokio::test]
 #[ignore]
 async fn test_property_values_with_special_characters() {
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
@@ -30,7 +31,6 @@ async fn test_property_values_with_special_characters() {
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
-    // Test various special characters that might cause issues
     let test_values = [
         ("oxide:spaces", "value with spaces"),
         ("oxide:equals", "key=value"),
@@ -39,15 +39,17 @@ async fn test_property_values_with_special_characters() {
         ("oxide:mixed", "a=b c:d/e"),
     ];
 
+    // --- Action ---
     dataset
         .change_key(key2)
         .properties(test_values)
         .await
         .expect("Key change with special character values should succeed");
 
-    // Verify all values preserved exactly
+    // --- Verify: Values preserved ---
     for (name, expected) in test_values {
-        let actual = zfs_get_property(&dataset, name).expect(&format!("Failed to get {}", name));
+        let actual = zfs_get_property(&dataset, name)
+            .unwrap_or_else(|_| panic!("Failed to get {}", name));
         assert_eq!(
             actual, expected,
             "Property {} value not preserved: expected '{}', got '{}'",
@@ -55,7 +57,7 @@ async fn test_property_values_with_special_characters() {
         );
     }
 
-    // Verify key was changed
+    // --- Verify: Key changed ---
     zfs_unload_key(&dataset).expect("Failed to unload key");
     let key2_for_load = Key::hex([0xBB; 32]);
     zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
@@ -67,6 +69,7 @@ async fn test_property_values_with_special_characters() {
 #[tokio::test]
 #[ignore]
 async fn test_empty_property_value() {
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
@@ -77,18 +80,18 @@ async fn test_empty_property_value() {
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
-    // Set a property to empty string
+    // --- Action ---
     dataset
         .change_key(key2)
         .property("oxide:empty", "")
         .await
         .expect("Key change with empty property value should succeed");
 
-    // Verify empty value is preserved
+    // --- Verify: Empty value preserved ---
     let actual = zfs_get_property(&dataset, "oxide:empty").expect("Failed to get property");
     assert_eq!(actual, "", "Empty property value should be preserved");
 
-    // Verify key was changed
+    // --- Verify: Key changed ---
     zfs_unload_key(&dataset).expect("Failed to unload key");
     let key2_for_load = Key::hex([0xBB; 32]);
     zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
@@ -100,6 +103,7 @@ async fn test_empty_property_value() {
 #[tokio::test]
 #[ignore]
 async fn test_single_property() {
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
@@ -110,18 +114,18 @@ async fn test_single_property() {
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
-    // Set exactly one property
+    // --- Action ---
     dataset
         .change_key(key2)
         .property("oxide:only", "single")
         .await
         .expect("Key change with single property should succeed");
 
-    // Verify property was set
+    // --- Verify: Property set ---
     let actual = zfs_get_property(&dataset, "oxide:only").expect("Failed to get property");
     assert_eq!(actual, "single");
 
-    // Verify key was changed
+    // --- Verify: Key changed ---
     zfs_unload_key(&dataset).expect("Failed to unload key");
     let key2_for_load = Key::hex([0xBB; 32]);
     zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
@@ -133,6 +137,7 @@ async fn test_single_property() {
 #[tokio::test]
 #[ignore]
 async fn test_unicode_property_values() {
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
@@ -143,7 +148,6 @@ async fn test_unicode_property_values() {
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
-    // Test various Unicode strings
     // Note: We avoid characters like brackets which are rejected by validation
     let test_values = [
         ("oxide:japanese", "日本語テスト"),
@@ -153,15 +157,17 @@ async fn test_unicode_property_values() {
         ("oxide:math", "∑∏∫∂√∞"),
     ];
 
+    // --- Action ---
     dataset
         .change_key(key2)
         .properties(test_values)
         .await
         .expect("Key change with Unicode values should succeed");
 
-    // Verify all values preserved exactly
+    // --- Verify: Unicode values preserved ---
     for (name, expected) in test_values {
-        let actual = zfs_get_property(&dataset, name).expect(&format!("Failed to get {}", name));
+        let actual = zfs_get_property(&dataset, name)
+            .unwrap_or_else(|_| panic!("Failed to get {}", name));
         assert_eq!(
             actual, expected,
             "Property {} Unicode value not preserved: expected '{}', got '{}'",
@@ -169,7 +175,7 @@ async fn test_unicode_property_values() {
         );
     }
 
-    // Verify key was changed
+    // --- Verify: Key changed ---
     zfs_unload_key(&dataset).expect("Failed to unload key");
     let key2_for_load = Key::hex([0xBB; 32]);
     zfs_load_key(&dataset, &key2_for_load).expect("New key should work");
@@ -193,6 +199,7 @@ async fn test_unicode_property_values() {
 async fn test_max_properties_max_sizes() {
     use zfs_atomic_change_key::{MAX_PROPERTIES, MAX_PROPERTY_NAME_LEN, MAX_PROPERTY_VALUE_LEN};
 
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
@@ -203,9 +210,9 @@ async fn test_max_properties_max_sizes() {
 
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
 
-    // Generate MAX_PROPERTIES properties with max-size names and values
-    // Property name format: "test:{index}{padding}" to reach 247 chars
-    // Property value: 8191 'x' characters
+    // --- Setup: Generate MAX_PROPERTIES with max-size names and values ---
+    // Property name strategy: "test:{index}" prefix + padding 'p' chars to reach 247
+    // Property value strategy: repeat 'x' to reach 8191 chars
     let max_value = "x".repeat(MAX_PROPERTY_VALUE_LEN);
 
     let properties: Vec<(String, String)> = (0..MAX_PROPERTIES)
@@ -225,7 +232,6 @@ async fn test_max_properties_max_sizes() {
 
     assert_eq!(properties.len(), MAX_PROPERTIES);
 
-    // Convert to references for with_properties
     let prop_refs: Vec<(&str, &str)> = properties
         .iter()
         .map(|(n, v)| (n.as_str(), v.as_str()))
@@ -240,7 +246,7 @@ async fn test_max_properties_max_sizes() {
         (MAX_PROPERTIES * (MAX_PROPERTY_NAME_LEN + MAX_PROPERTY_VALUE_LEN)) / (1024 * 1024)
     );
 
-    // This should succeed without hitting resource limits
+    // --- Action ---
     let result = dataset.change_key(key2).properties(prop_refs).await;
 
     match &result {
@@ -250,11 +256,11 @@ async fn test_max_properties_max_sizes() {
 
     result.expect("Max-size operation should succeed within resource limits");
 
-    // Spot-check a few properties to verify they were set correctly
+    // --- Verify: Spot-check properties ---
     for i in [0, MAX_PROPERTIES / 2, MAX_PROPERTIES - 1] {
         let (name, _) = &properties[i];
-        let actual =
-            zfs_get_property(&dataset, name).expect(&format!("Failed to get property {}", i));
+        let actual = zfs_get_property(&dataset, name)
+            .unwrap_or_else(|_| panic!("Failed to get property {}", i));
         assert_eq!(
             actual.len(),
             MAX_PROPERTY_VALUE_LEN,
@@ -263,7 +269,7 @@ async fn test_max_properties_max_sizes() {
         );
     }
 
-    // Verify key was changed
+    // --- Verify: Key changed ---
     zfs_unload_key(&dataset).expect("Failed to unload key");
     let key2_for_load = Key::hex([0x22; 32]);
     zfs_load_key(&dataset, &key2_for_load).expect("New key should work");

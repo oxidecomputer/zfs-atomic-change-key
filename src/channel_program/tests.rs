@@ -1,11 +1,35 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Unit tests for channel program output parsing.
+//!
+//! These tests verify:
+//! - Success marker detection in stdout
+//! - Error marker detection and message extraction
+//! - Stderr error handling
+//! - Edge cases (empty output, unexpected output, datasets named "error")
+//!
+//! The channel program uses unique markers (`__ZFS_ATOMIC_REKEY_OK__` and
+//! `__ZFS_ATOMIC_REKEY_ERR__`) to reliably detect success/failure, even when
+//! ZFS emits warnings to stderr.
+
 use super::*;
 use crate::error::ChannelProgramError;
+
+// =========================================================================
+// Success Marker Detection
+// =========================================================================
 
 #[test]
 fn test_success_marker() {
     let stdout = format!("{{ {}: true, dataset: \"tank/test\" }}", SUCCESS_MARKER);
     assert!(parse_channel_program_output(&stdout, "").is_ok());
 }
+
+// =========================================================================
+// Error Marker Detection
+// =========================================================================
 
 #[test]
 fn test_error_marker() {
@@ -26,6 +50,10 @@ fn test_dataset_named_error() {
     let stdout = format!("{{ {}: true, dataset: \"tank/error\" }}", SUCCESS_MARKER);
     assert!(parse_channel_program_output(&stdout, "").is_ok());
 }
+
+// =========================================================================
+// Stderr Error Handling
+// =========================================================================
 
 #[test]
 fn test_stderr_error() {
@@ -62,6 +90,10 @@ fn test_error_marker_with_stderr() {
         if message.contains("failed")
     ));
 }
+
+// =========================================================================
+// Edge Cases
+// =========================================================================
 
 #[test]
 fn test_empty_output_is_error() {

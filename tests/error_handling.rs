@@ -19,13 +19,16 @@ use zfs_atomic_change_key::{Dataset, Key};
 #[tokio::test]
 #[ignore]
 async fn test_change_key_nonexistent_dataset_fails() {
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
     let dataset = Dataset::new(&format!("{}/nonexistent_xyz", pool.name())).unwrap();
 
+    // --- Action ---
     let result = dataset.change_key(Key::hex([0; 32])).await;
 
+    // --- Verify ---
     let err = result.expect_err("Should fail on nonexistent dataset");
     let err_msg = err.to_string();
     assert!(
@@ -39,11 +42,11 @@ async fn test_change_key_nonexistent_dataset_fails() {
 #[tokio::test]
 #[ignore]
 async fn test_change_key_on_unencrypted_dataset_fails() {
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
 
-    // Create an unencrypted dataset manually
     let dataset_name = format!("{}/unencrypted", pool.name());
     let output = Command::new("pfexec")
         .args(["zfs", "create", &dataset_name])
@@ -55,14 +58,15 @@ async fn test_change_key_on_unencrypted_dataset_fails() {
         "Failed to create unencrypted dataset"
     );
 
-    // Try to change key on it (with properties, so channel program path)
     let dataset = Dataset::new(&dataset_name).unwrap();
 
+    // --- Action ---
     let result = dataset
         .change_key(Key::hex([0; 32]))
         .property("oxide:epoch", "1")
         .await;
 
+    // --- Verify ---
     let err = result.expect_err("Should fail on unencrypted dataset");
     let err_msg = err.to_string();
     assert!(
@@ -79,11 +83,11 @@ async fn test_change_key_on_unencrypted_dataset_fails() {
 #[tokio::test]
 #[ignore]
 async fn test_direct_path_on_unencrypted_dataset_fails() {
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
 
-    // Create an unencrypted dataset
     let dataset_name = format!("{}/unenc_direct", pool.name());
     let output = Command::new("pfexec")
         .args(["zfs", "create", &dataset_name])
@@ -96,9 +100,10 @@ async fn test_direct_path_on_unencrypted_dataset_fails() {
 
     let dataset = Dataset::new(&dataset_name).unwrap();
 
-    // Use the direct path (no properties) - should fail
+    // --- Action ---
     let result = dataset.change_key(Key::hex([0xFF; 32])).await;
 
+    // --- Verify ---
     let err = result.expect_err("Direct path should fail on unencrypted dataset");
     let err_msg = err.to_string();
     assert!(
@@ -115,6 +120,7 @@ async fn test_direct_path_on_unencrypted_dataset_fails() {
 #[tokio::test]
 #[ignore]
 async fn test_change_key_with_key_unloaded_fails() {
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
@@ -123,20 +129,17 @@ async fn test_change_key_with_key_unloaded_fails() {
     let key1 = Key::hex([0x11; 32]);
     let key2 = Key::hex([0x22; 32]);
 
-    // Create encrypted dataset
     zfs_create_encrypted(&dataset, &key1).expect("Failed to create dataset");
-
-    // Unload the key
     zfs_unload_key(&dataset).expect("Failed to unload key");
 
-    // Try to change the key while it's unloaded - should fail
+    // --- Action ---
     let result = dataset.change_key(key2).await;
 
+    // --- Verify ---
     assert!(
         result.is_err(),
         "Changing key with key unloaded should fail"
     );
 
-    // Reload original key to verify dataset is still intact
     zfs_load_key(&dataset, &key1).expect("Original key should still work");
 }

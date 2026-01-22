@@ -29,6 +29,7 @@ use zfs_atomic_change_key::{Dataset, Key};
 #[tokio::test]
 #[ignore]
 async fn test_sync_operations_commit_immediately() {
+    // --- Setup ---
     let pool = TestPool::create()
         .await
         .expect("Failed to create test pool");
@@ -36,10 +37,9 @@ async fn test_sync_operations_commit_immediately() {
     let original_key = Key::hex([0x11; 32]);
     let new_key = Key::hex([0x22; 32]);
 
-    // Create dataset with original key
     zfs_create_encrypted(&dataset, &original_key).expect("Failed to create dataset");
 
-    // Generate a Lua script that changes the key, sets a property, then fails.
+    // --- Setup: Build script that commits then fails ---
     // This demonstrates that sync operations commit immediately.
     let failing_script = format!(
         r#"
@@ -68,31 +68,29 @@ return {{ success = true }}
         new_key = hex::encode(new_key.expose_secret()),
     );
 
-    // Execute the failing script - it fails due to undefined function
+    // --- Action ---
     let result = execute_channel_program(pool.name(), &failing_script);
     assert!(
         result.is_err(),
         "Script with deliberate failure should fail"
     );
 
-    // The property WAS set (sync operations commit immediately)
+    // --- Verify: Property was set (sync commits immediately) ---
     let marker_result = dataset_has_property(&dataset, "test:marker", "key_changed");
     assert!(
         marker_result.is_ok() && marker_result.unwrap(),
         "Sync operations commit immediately - property should be set"
     );
 
-    // The key change WAS committed (sync operations commit immediately)
+    // --- Verify: Key change was committed (sync commits immediately) ---
     zfs_unload_key(&dataset).expect("Failed to unload key");
 
-    // Original key should NOT work - key was changed
     let original_key_result = zfs_load_key(&dataset, &original_key);
     assert!(
         original_key_result.is_err(),
         "Original key should not work - key change was committed"
     );
 
-    // New key SHOULD work - key change was committed
     zfs_load_key(&dataset, &new_key).expect("New key should work - key change was committed");
     zfs_mount(&dataset).expect("Failed to mount");
 }

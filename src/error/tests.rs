@@ -1,3 +1,17 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Unit tests for error types and their Display implementations.
+//!
+//! These tests verify:
+//! - Exact error message format (important for user-facing output)
+//! - Error variant discrimination via pattern matching
+//! - Error equality and cloning
+//!
+//! Error messages are tested verbatim to catch unintentional changes
+//! that could break error handling in dependent code.
+
 use super::*;
 use std::os::unix::process::ExitStatusExt;
 

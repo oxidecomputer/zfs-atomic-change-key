@@ -14,6 +14,21 @@ use std::process::Command;
 use tempfile::TempDir;
 use zfs_atomic_change_key::{Dataset, Key};
 
+// =========================================================================
+// Test Key Constants
+// =========================================================================
+// These constants provide semantically named keys for use in tests.
+// Using named constants makes test intent clearer and avoids magic numbers.
+
+/// First key used in rotation sequences - easily identifiable hex pattern (0x11...)
+pub const TEST_KEY_1: [u8; 32] = [0x11; 32];
+/// Second key used after first rotation (0x22...)
+pub const TEST_KEY_2: [u8; 32] = [0x22; 32];
+/// Third key used after second rotation (0x33...)
+pub const TEST_KEY_3: [u8; 32] = [0x33; 32];
+/// Key that looks obviously different for contrast tests (0xAA...)
+pub const TEST_KEY_CONTRAST: [u8; 32] = [0xAA; 32];
+
 /// Integration test harness that creates a temporary ZFS pool.
 ///
 /// The pool is automatically destroyed when dropped.

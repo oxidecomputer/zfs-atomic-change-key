@@ -1,6 +1,24 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Unit tests for key material handling and Lua script generation.
+//!
+//! These tests verify:
+//! - Key format creation (hex, raw, passphrase) and validation
+//! - Lua string generation for embedding keys in channel programs
+//! - ChangeKeyBuilder API correctness
+//! - Generated Lua script structure and rollback logic
+//!
+//! For integration tests that run against real ZFS, see `tests/`.
+
 use super::lua_gen::{generate_change_key_lua, properties_to_lua_table, ValidatedProperty};
 use super::*;
 use crate::channel_program::{ERROR_MARKER, SUCCESS_MARKER};
+
+// =========================================================================
+// Properties-to-Lua Conversion
+// =========================================================================
 
 #[test]
 fn test_properties_to_lua_table_empty() {
@@ -34,6 +52,10 @@ fn test_properties_to_lua_table_multiple() {
     assert!(lua.contains(r#"name = "oxide:epoch""#));
     assert!(lua.contains(r#"name = "oxide:key_id""#));
 }
+
+// =========================================================================
+// Key Material Creation & Validation
+// =========================================================================
 
 #[test]
 fn test_key_material_hex() {
@@ -81,6 +103,11 @@ fn test_key_material_passphrase_max_length() {
     assert_eq!(key.format(), KeyFormat::Passphrase);
 }
 
+/// Verifies that debug output never leaks secret key material.
+///
+/// This is a security-critical invariant: if keys appear in logs or
+/// debug output, they could be exfiltrated. The [REDACTED] placeholder
+/// must appear instead of actual key bytes.
 #[test]
 fn test_key_material_debug_redacted() {
     let key = Key::hex([0u8; 32]);
@@ -93,6 +120,10 @@ fn test_key_material_debug_redacted() {
     assert!(debug.contains("REDACTED"));
     assert!(!debug.contains("my-secret-pass"));
 }
+
+// =========================================================================
+// Key-to-Lua Conversion
+// =========================================================================
 
 #[test]
 fn test_key_material_to_lua_string_hex() {
@@ -139,6 +170,10 @@ fn test_key_format_as_str() {
     assert_eq!(KeyFormat::Raw.as_str(), "raw");
     assert_eq!(KeyFormat::Passphrase.as_str(), "passphrase");
 }
+
+// =========================================================================
+// ChangeKeyBuilder API
+// =========================================================================
 
 #[test]
 fn test_change_key_builder_hex() {
@@ -200,6 +235,10 @@ fn test_change_key_builder_with_load_key_first() {
     let debug = format!("{:?}", builder);
     assert!(debug.contains("load_key_first: true"));
 }
+
+// =========================================================================
+// Lua Script Generation
+// =========================================================================
 
 #[test]
 fn test_generate_lua_script_with_properties() {
@@ -381,13 +420,14 @@ fn test_generate_lua_script_passphrase_key_format() {
 }
 
 // =========================================================================
-// Snapshot tests for generated Lua scripts
+// Insta Snapshot Tests for Generated Lua Scripts
 // =========================================================================
 // These tests use insta to capture the full generated Lua scripts.
 // If the script generation changes, run `cargo insta review` to update.
+// Note: "snapshot" here refers to insta snapshots, not ZFS snapshots.
 
 #[test]
-fn test_snapshot_lua_single_property() {
+fn test_insta_snapshot_single_property_script() {
     let dataset = Dataset::new("tank/encrypted").unwrap();
     let key = Key::hex([
         0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,
@@ -403,7 +443,7 @@ fn test_snapshot_lua_single_property() {
 }
 
 #[test]
-fn test_snapshot_lua_multiple_properties() {
+fn test_insta_snapshot_multiple_properties_script() {
     let dataset = Dataset::new("rpool/encrypted/data").unwrap();
     let key = Key::hex([
         0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,

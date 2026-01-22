@@ -1,6 +1,26 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Unit tests for command execution and ZFS command construction.
+//!
+//! These tests verify:
+//! - Command string formatting for error messages
+//! - ZFS program command construction (pool, resource limits, stdin)
+//! - ZFS change-key command construction (key formats, options)
+//! - Stdin formatting for different key types
+//! - Async execution with stdin piping
+//!
+//! These tests do NOT require a real ZFS system - they verify command
+//! construction and execution mechanics only.
+
 use super::*;
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
+
+// =========================================================================
+// Command String Formatting
+// =========================================================================
 
 #[test]
 fn test_command_to_string_no_args() {
@@ -29,6 +49,10 @@ fn test_command_to_string_with_spaces_in_args() {
     );
 }
 
+// =========================================================================
+// Error Conversion
+// =========================================================================
+
 #[test]
 fn test_output_to_exec_error() {
     let mut cmd = std::process::Command::new("/usr/sbin/zfs");
@@ -53,6 +77,10 @@ fn test_output_to_exec_error() {
         _ => panic!("Expected CommandFailure variant"),
     }
 }
+
+// =========================================================================
+// ZFS Program Command Construction
+// =========================================================================
 
 #[test]
 fn test_zfs_program_command_structure() {
@@ -106,6 +134,10 @@ fn test_zfs_program_command_pool_with_special_chars() {
     // Pool name is at index 6 (after: zfs, program, -t, limit, -m, limit)
     assert_eq!(args[6], "my-pool_123");
 }
+
+// =========================================================================
+// ZFS Change-Key Command Construction
+// =========================================================================
 
 #[test]
 fn test_zfs_change_key_command_hex_format() {
@@ -204,6 +236,10 @@ fn test_zfs_change_key_command_env_cleared() {
     std::env::remove_var("TEST_VAR_FOR_ZFS_CHANGE_KEY");
 }
 
+// =========================================================================
+// Stdin Formatting
+// =========================================================================
+
 #[test]
 fn test_format_key_for_stdin_hex() {
     use crate::change_key::Key;
@@ -242,6 +278,10 @@ fn test_format_key_for_stdin_passphrase() {
     // Should be passphrase bytes + newline
     assert_eq!(stdin, b"my-passphrase\n");
 }
+
+// =========================================================================
+// Async Execution
+// =========================================================================
 
 #[tokio::test]
 async fn test_execute_with_stdin_success() {

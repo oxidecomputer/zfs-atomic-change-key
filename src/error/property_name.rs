@@ -6,8 +6,22 @@
 
 /// Maximum length for ZFS user property names.
 ///
-/// ZFS rejects property names of 256 characters or more.
-pub const MAX_PROPERTY_NAME_LEN: usize = 255;
+/// ZFS stores property names in ZAP (ZFS Attribute Processor) objects with
+/// `ZAP_MAXNAMELEN = 256` bytes (including null terminator). However, ZFS
+/// internally appends suffixes to property names for inheritance tracking:
+///
+/// - `$inherit` (8 chars) - marks inherited property sources
+/// - `$recvd` (6 chars) - marks received property values
+/// - `$iuv` (4 chars) - marks initial-use values
+///
+/// When ZFS performs property lookups involving inheritance, it constructs
+/// keys like `propname$inherit` for ZAP lookups. If this exceeds 255 bytes,
+/// ENAMETOOLONG (error 78) is returned.
+///
+/// To ensure property operations work correctly across all datasets and
+/// inheritance scenarios, we limit property names to 247 bytes:
+/// `247 + 8 ($inherit) + 1 (null) = 256 = ZAP_MAXNAMELEN`
+pub const MAX_PROPERTY_NAME_LEN: usize = 247;
 
 /// Error for invalid property names.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]

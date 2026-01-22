@@ -390,6 +390,104 @@ async fn test_channel_program_get_prop_returns_source() {
     // - For unset property: value = nil, source = nil
 }
 
+/// Test that rollback restores inheritance even when property was set to same value.
+///
+/// This tests a subtle edge case:
+/// 1. Child inherits property with value "X" from parent
+/// 2. Operation sets property to "X" (same value) - this makes it local
+/// 3. Operation fails, triggering rollback
+/// 4. After rollback, property should be INHERITED again (not local)
+///
+/// This verifies that the rollback logic tracks the original *source* (inherited)
+/// rather than just the value, and correctly uses inherit() to restore it.
+#[tokio::test]
+#[ignore]
+async fn test_rollback_restores_inheritance_even_when_set_to_same_value() {
+    let pool = TestPool::create()
+        .await
+        .expect("Failed to create test pool");
+
+    // Create parent encrypted dataset with a property
+    let parent_name = format!("{}/same_val_parent", pool.name());
+    let parent = DatasetName::new(&parent_name).unwrap();
+    let parent_key = EncryptionKey::from_bytes([0x55; 32]);
+    zfs_create_encrypted(&parent, &parent_key).expect("Failed to create parent dataset");
+
+    // Set a property on the parent
+    zfs_set_property(&parent, "oxide:same_value_rollback", "inherited_value")
+        .expect("Failed to set property on parent");
+
+    // Create child encrypted dataset - it will inherit the property
+    let child_name = format!("{}/same_val_parent/same_val_child", pool.name());
+    let child = DatasetName::new(&child_name).unwrap();
+    let child_key = EncryptionKey::from_bytes([0x66; 32]);
+    zfs_create_encrypted(&child, &child_key).expect("Failed to create child dataset");
+
+    // Verify child inherits the property initially
+    let (initial_value, initial_source) =
+        zfs_get_property_with_source(&child, "oxide:same_value_rollback")
+            .expect("Failed to get child property");
+    assert_eq!(initial_value, "inherited_value");
+    assert!(
+        initial_source.starts_with("inherited from"),
+        "Child property should be inherited initially, got source: {}",
+        initial_source
+    );
+
+    println!("=== BEFORE FAILED OPERATION ===");
+    println!(
+        "Child oxide:same_value_rollback = '{}' (source: {})",
+        initial_value, initial_source
+    );
+
+    // Attempt a key change that will FAIL, setting the property to the SAME value
+    let invalid_key_hex = "aa"; // Too short - will fail at change_key
+    let script = zfs_atomic_change_key::test_helpers::generate_lua_script_unchecked(
+        &child_name,
+        invalid_key_hex,
+        &[
+            // Set to the SAME value it already has via inheritance
+            ("oxide:same_value_rollback", "inherited_value"),
+        ],
+    );
+
+    // Execute the channel program - should fail and trigger rollback
+    let result = execute_channel_program(pool.name(), &script);
+    assert!(result.is_ok(), "Channel program should complete execution");
+    let output = result.unwrap();
+    assert!(
+        output.contains("__zfs_op_error__"),
+        "Operation should fail: {}",
+        output
+    );
+
+    // After rollback, the property should be INHERITED again (not local)
+    let (final_value, final_source) =
+        zfs_get_property_with_source(&child, "oxide:same_value_rollback")
+            .expect("Failed to get child property after rollback");
+
+    println!("=== AFTER ROLLBACK ===");
+    println!(
+        "Child oxide:same_value_rollback = '{}' (source: {})",
+        final_value, final_source
+    );
+
+    // The value should still be the same
+    assert_eq!(
+        final_value, "inherited_value",
+        "Value should still be 'inherited_value'"
+    );
+
+    // The property should be INHERITED, not local
+    // This verifies rollback tracks source, not just value
+    assert!(
+        final_source.starts_with("inherited from"),
+        "Property should be inherited after rollback (not local), \
+         even though it was set to the same value before rollback. Got source: {}",
+        final_source
+    );
+}
+
 /// Test that setting a property to its inherited value makes it local.
 ///
 /// This verifies the expected ZFS behavior: when you explicitly set a property

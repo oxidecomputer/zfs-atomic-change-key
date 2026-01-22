@@ -52,7 +52,13 @@ impl BenchPool {
 
         // Create pool
         let output = Command::new("pfexec")
-            .args(["zpool", "create", "-f", &name, backing_file.to_str().unwrap()])
+            .args([
+                "zpool",
+                "create",
+                "-f",
+                &name,
+                backing_file.to_str().unwrap(),
+            ])
             .output()?;
         if !output.status.success() {
             return Err(format!(
@@ -124,10 +130,26 @@ fn destroy_dataset(dataset: &str) {
 
 /// Static property names for benchmarking (API requires 'static).
 const BENCH_PROPS: [&str; 20] = [
-    "bench:p0", "bench:p1", "bench:p2", "bench:p3", "bench:p4",
-    "bench:p5", "bench:p6", "bench:p7", "bench:p8", "bench:p9",
-    "bench:p10", "bench:p11", "bench:p12", "bench:p13", "bench:p14",
-    "bench:p15", "bench:p16", "bench:p17", "bench:p18", "bench:p19",
+    "bench:p0",
+    "bench:p1",
+    "bench:p2",
+    "bench:p3",
+    "bench:p4",
+    "bench:p5",
+    "bench:p6",
+    "bench:p7",
+    "bench:p8",
+    "bench:p9",
+    "bench:p10",
+    "bench:p11",
+    "bench:p12",
+    "bench:p13",
+    "bench:p14",
+    "bench:p15",
+    "bench:p16",
+    "bench:p17",
+    "bench:p18",
+    "bench:p19",
 ];
 
 fn bench_key_rotation_by_property_count(c: &mut Criterion) {
@@ -220,9 +242,13 @@ fn bench_direct_vs_channel_program(c: &mut Criterion) {
 
                 let start = Instant::now();
                 rt.block_on(async {
-                    change_key_with_properties::<[(&str, &str); 0], &str>(&dataset, &new_key, [])
-                        .await
-                        .expect("Key rotation failed");
+                    change_key_with_properties::<[(&str, &str); 0], &str, &str>(
+                        &dataset,
+                        &new_key,
+                        [],
+                    )
+                    .await
+                    .expect("Key rotation failed");
                 });
                 total += start.elapsed();
 

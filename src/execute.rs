@@ -103,19 +103,15 @@ pub(crate) fn zfs_program_command(pool: &str) -> Command {
 ///
 /// The hex-encoded key should be piped to stdin using `execute_with_stdin`.
 /// This is the direct path for key-only changes (no property updates).
+///
+/// Note: We only set `keyformat=hex` (required for our hex key input).
+/// We intentionally omit `keylocation` to preserve the dataset's existing
+/// keylocation setting (which may be `file://`, `https://`, etc.).
 pub(crate) fn zfs_change_key_command(dataset: &str) -> Command {
     let mut cmd = Command::new(PFEXEC);
     cmd.env_clear();
     cmd.env("LC_ALL", "C.UTF-8");
-    cmd.args([
-        ZFS,
-        "change-key",
-        "-o",
-        "keyformat=hex",
-        "-o",
-        "keylocation=prompt",
-        dataset,
-    ]);
+    cmd.args([ZFS, "change-key", "-o", "keyformat=hex", dataset]);
     cmd
 }
 
@@ -233,16 +229,15 @@ mod tests {
         // Verify the program is pfexec
         assert_eq!(std_cmd.get_program(), PFEXEC);
 
-        // Verify the arguments
+        // Verify the arguments - note: keylocation is intentionally omitted
+        // to preserve the dataset's existing keylocation setting
         let args: Vec<_> = std_cmd.get_args().collect();
-        assert_eq!(args.len(), 7);
+        assert_eq!(args.len(), 5);
         assert_eq!(args[0], ZFS);
         assert_eq!(args[1], "change-key");
         assert_eq!(args[2], "-o");
         assert_eq!(args[3], "keyformat=hex");
-        assert_eq!(args[4], "-o");
-        assert_eq!(args[5], "keylocation=prompt");
-        assert_eq!(args[6], "tank/encrypted");
+        assert_eq!(args[4], "tank/encrypted");
     }
 
     #[test]

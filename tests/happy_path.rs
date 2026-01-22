@@ -211,3 +211,66 @@ async fn test_change_key_with_same_property_value() {
     );
     zfs_load_key(&dataset, &key2).expect("New key should work");
 }
+
+/// Test that key rotation preserves the dataset's keylocation setting.
+///
+/// This is important for datasets that use `keylocation=file://` or similar
+/// for automated key loading at boot. The library should not change this.
+#[tokio::test]
+#[ignore]
+async fn test_key_rotation_preserves_keylocation() {
+    use std::io::Write;
+    use tempfile::NamedTempFile;
+
+    let pool = TestPool::create().await.expect("Failed to create test pool");
+
+    // Create a temporary key file
+    let mut keyfile = NamedTempFile::new().expect("Failed to create temp keyfile");
+    let key1_hex = "aa".repeat(32);
+    writeln!(keyfile, "{}", key1_hex).expect("Failed to write key");
+    let keyfile_path = keyfile.path().to_str().unwrap();
+
+    // Create dataset with keylocation=file://
+    let dataset_name = format!("{}/keyloc_test", pool.name());
+    let output = std::process::Command::new("pfexec")
+        .args([
+            "zfs",
+            "create",
+            "-o",
+            "encryption=aes-256-gcm",
+            "-o",
+            "keyformat=hex",
+            "-o",
+            &format!("keylocation=file://{}", keyfile_path),
+            &dataset_name,
+        ])
+        .output()
+        .expect("Failed to run zfs create");
+    assert!(output.status.success(), "Failed to create dataset with file keylocation");
+
+    let dataset = DatasetName::new(&dataset_name).unwrap();
+
+    // Verify initial keylocation
+    let initial_keyloc = zfs_get_property(&dataset, "keylocation")
+        .expect("Failed to get keylocation");
+    assert!(
+        initial_keyloc.starts_with("file://"),
+        "Initial keylocation should be file://, got: {}",
+        initial_keyloc
+    );
+
+    // Rotate the key
+    let key2 = EncryptionKey::from_bytes([0xBB; 32]);
+    let no_props: [(&str, &str); 0] = [];
+    change_key_with_properties(&dataset, &key2, no_props)
+        .await
+        .expect("Key rotation should succeed");
+
+    // Verify keylocation is PRESERVED (not changed to "prompt")
+    let final_keyloc = zfs_get_property(&dataset, "keylocation")
+        .expect("Failed to get keylocation after rotation");
+    assert_eq!(
+        initial_keyloc, final_keyloc,
+        "keylocation must be preserved after key rotation"
+    );
+}

@@ -90,17 +90,18 @@ fn test_zfs_program_command_structure() {
     // Verify the program is pfexec
     assert_eq!(std_cmd.get_program(), PFEXEC);
 
-    // Verify the arguments include explicit resource limits
+    // Verify the arguments include -j for JSON output and explicit resource limits
     let args: Vec<_> = std_cmd.get_args().collect();
-    assert_eq!(args.len(), 8);
+    assert_eq!(args.len(), 9);
     assert_eq!(args[0], ZFS);
     assert_eq!(args[1], "program");
-    assert_eq!(args[2], "-t");
-    assert_eq!(args[3], ZFS_PROGRAM_MAX_INSTRLIMIT);
-    assert_eq!(args[4], "-m");
-    assert_eq!(args[5], ZFS_PROGRAM_MAX_MEMLIMIT);
-    assert_eq!(args[6], "testpool");
-    assert_eq!(args[7], "/dev/stdin");
+    assert_eq!(args[2], "-j");
+    assert_eq!(args[3], "-t");
+    assert_eq!(args[4], ZFS_PROGRAM_MAX_INSTRLIMIT);
+    assert_eq!(args[5], "-m");
+    assert_eq!(args[6], ZFS_PROGRAM_MAX_MEMLIMIT);
+    assert_eq!(args[7], "testpool");
+    assert_eq!(args[8], "/dev/stdin");
 }
 
 #[test]
@@ -131,8 +132,8 @@ fn test_zfs_program_command_pool_with_special_chars() {
     let std_cmd = cmd.as_std();
 
     let args: Vec<_> = std_cmd.get_args().collect();
-    // Pool name is at index 6 (after: zfs, program, -t, limit, -m, limit)
-    assert_eq!(args[6], "my-pool_123");
+    // Pool name is at index 7 (after: zfs, program, -j, -t, limit, -m, limit)
+    assert_eq!(args[7], "my-pool_123");
 }
 
 // =========================================================================

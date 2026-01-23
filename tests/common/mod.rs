@@ -488,12 +488,14 @@ pub fn list_datasets(pool: &str) -> Vec<String> {
 }
 
 /// Execute a raw Lua channel program against a pool.
+///
+/// Uses `-j` flag for JSON output to match the library's behavior.
 pub fn execute_channel_program(pool: &str, lua_script: &str) -> Result<String, String> {
     use std::io::Write;
     use std::process::Stdio;
 
     let mut child = Command::new("pfexec")
-        .args(["zfs", "program", pool, "/dev/stdin"])
+        .args(["zfs", "program", "-j", pool, "/dev/stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

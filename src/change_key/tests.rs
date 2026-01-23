@@ -14,7 +14,6 @@
 
 use super::lua_gen::{generate_change_key_lua, properties_to_lua_table, ValidatedProperty};
 use super::*;
-use crate::channel_program::{ERROR_MARKER, SUCCESS_MARKER};
 
 // =========================================================================
 // Properties-to-Lua Conversion
@@ -265,9 +264,9 @@ fn test_generate_lua_script_with_properties() {
     assert!(script.contains("42"));
     assert!(script.contains("oxide:updated_at"));
     assert!(script.contains("2024-01-15"));
-    // Verify unique markers are used
-    assert!(script.contains(SUCCESS_MARKER));
-    assert!(script.contains(ERROR_MARKER));
+    // Verify success/error return values are used
+    assert!(script.contains("success = true"));
+    assert!(script.contains("error ="));
     // Verify keyformat is in the script
     assert!(script.contains("keyformat = \"hex\""));
 }

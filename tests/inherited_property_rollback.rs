@@ -91,7 +91,7 @@ async fn test_rollback_preserves_inherited_property() {
     assert!(result.is_ok(), "Channel program should complete execution");
     let output = result.unwrap();
     assert!(
-        output.contains("__zfs_op_error__"),
+        output.contains(r#""error":"#),
         "Should indicate error: {}",
         output
     );
@@ -193,7 +193,7 @@ async fn test_rollback_handles_all_property_sources_correctly() {
 
     let result = execute_channel_program(pool.name(), &script);
     assert!(
-        result.is_ok() && result.unwrap().contains("__zfs_op_error__"),
+        result.is_ok() && result.unwrap().contains(r#""error":"#),
         "Operation should fail"
     );
 
@@ -378,7 +378,7 @@ async fn test_rollback_restores_inheritance_even_when_set_to_same_value() {
     assert!(result.is_ok(), "Channel program should complete execution");
     let output = result.unwrap();
     assert!(
-        output.contains("__zfs_op_error__"),
+        output.contains(r#""error":"#),
         "Operation should fail: {}",
         output
     );
@@ -476,7 +476,7 @@ async fn test_setting_inherited_value_makes_property_local() {
     assert!(result.is_ok(), "Channel program should complete execution");
     let output = result.unwrap();
     assert!(
-        output.contains("__zfs_op_success__"),
+        output.contains(r#""success":true"#),
         "Operation should succeed: {}",
         output
     );

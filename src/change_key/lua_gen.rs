@@ -4,7 +4,6 @@
 
 //! Lua script generation for ZFS channel programs.
 
-use crate::channel_program::{ERROR_MARKER, SUCCESS_MARKER};
 use crate::validate::Dataset;
 
 use super::key::Key;
@@ -84,8 +83,6 @@ pub(super) fn generate_change_key_lua(
         dataset = dataset.as_str(),
         new_key = key_lua,
         keyformat = keyformat,
-        success_marker = SUCCESS_MARKER,
-        error_marker = ERROR_MARKER,
         properties_lua = properties_to_lua_table(properties),
     )
 }

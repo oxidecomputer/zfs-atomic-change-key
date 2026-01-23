@@ -10,14 +10,16 @@
 /// errors indicate failures during or after script execution.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 pub enum ChannelProgramError {
-    /// The channel program returned our error marker with a message.
+    /// The channel program returned an error in its result.
     ///
     /// This typically means a ZFS operation (property set, key change) failed
     /// within the Lua script.
     #[error("{message}")]
     OperationFailed {
-        /// Error message extracted from the channel program output.
+        /// Error message from the channel program.
         message: String,
+        /// ZFS error code (e.g., ENOENT, EBUSY) if available.
+        error_code: Option<i64>,
     },
 
     /// ZFS-level error written to stderr.
@@ -31,18 +33,27 @@ pub enum ChannelProgramError {
 
     /// Channel program returned no output.
     ///
-    /// The Lua script should always return a success or error marker.
+    /// The Lua script should always return a success or error result.
     /// Empty output suggests the script didn't complete normally.
-    #[error("channel program returned no output (expected success marker)")]
+    #[error("channel program returned no output")]
     NoOutput,
 
-    /// Channel program returned output without success/error markers.
+    /// Failed to parse the JSON output from `zfs program -j`.
+    #[error("invalid JSON from channel program: {message}")]
+    InvalidJson {
+        /// The parse error message.
+        message: String,
+        /// The raw JSON that failed to parse.
+        json: String,
+    },
+
+    /// Channel program returned JSON without success or error fields.
     ///
     /// The script ran but produced unexpected output, suggesting a bug
     /// in the Lua script generation.
-    #[error("channel program returned unexpected output (no success marker): {first_line}")]
+    #[error("channel program returned unexpected output: {json}")]
     UnexpectedOutput {
-        /// First line of the unexpected output (for debugging).
-        first_line: String,
+        /// The JSON output that was unexpected.
+        json: String,
     },
 }

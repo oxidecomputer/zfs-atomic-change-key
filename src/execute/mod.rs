@@ -111,6 +111,9 @@ const ZFS_PROGRAM_MAX_MEMLIMIT: &str = "104857600";
 /// the channel program has sufficient resources to complete. If the kernel
 /// has lower limits configured (via `zfs_lua_max_instrlimit` or
 /// `zfs_lua_max_memlimit`), the command will fail with a clear error.
+///
+/// The `-j` flag requests JSON output, which is parsed by
+/// [`crate::channel_program::parse_channel_program_output`].
 pub(crate) fn zfs_program_command(pool: &str) -> Command {
     let mut cmd = Command::new(PFEXEC);
     cmd.env_clear();
@@ -118,6 +121,7 @@ pub(crate) fn zfs_program_command(pool: &str) -> Command {
     cmd.args([
         ZFS,
         "program",
+        "-j",
         "-t",
         ZFS_PROGRAM_MAX_INSTRLIMIT,
         "-m",

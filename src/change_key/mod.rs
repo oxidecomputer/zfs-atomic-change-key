@@ -389,8 +389,6 @@ mod tests;
 /// and should only be used in tests.
 #[doc(hidden)]
 pub mod test_helpers {
-    use crate::channel_program::{ERROR_MARKER, SUCCESS_MARKER};
-
     /// Generate a Lua channel program script with arbitrary properties.
     ///
     /// **WARNING**: This bypasses all validation and is only for testing.
@@ -422,8 +420,6 @@ pub mod test_helpers {
             dataset = dataset,
             new_key = hex_key,
             keyformat = "hex",
-            success_marker = SUCCESS_MARKER,
-            error_marker = ERROR_MARKER,
             properties_lua = props_lua,
         )
     }

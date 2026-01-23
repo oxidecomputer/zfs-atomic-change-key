@@ -253,6 +253,7 @@ fn test_change_key_error_channel_program() {
         "tank/test",
         ChannelProgramError::OperationFailed {
             message: "Dataset does not exist".to_string(),
+            error_code: None,
         },
     );
     let display = err.to_string();
@@ -265,20 +266,17 @@ fn test_change_key_error_channel_program() {
 #[test]
 fn test_channel_program_error_no_output() {
     let err = ChannelProgramError::NoOutput;
-    assert_eq!(
-        err.to_string(),
-        "channel program returned no output (expected success marker)"
-    );
+    assert_eq!(err.to_string(), "channel program returned no output");
 }
 
 #[test]
 fn test_channel_program_error_unexpected_output() {
     let err = ChannelProgramError::UnexpectedOutput {
-        first_line: "some random output".to_string(),
+        json: r#"{"return":{}}"#.to_string(),
     };
     assert_eq!(
         err.to_string(),
-        "channel program returned unexpected output (no success marker): some random output"
+        r#"channel program returned unexpected output: {"return":{}}"#
     );
 }
 

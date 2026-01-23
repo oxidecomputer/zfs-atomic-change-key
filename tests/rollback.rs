@@ -64,7 +64,7 @@ async fn test_key_change_failure_rolls_back_single_property() {
     assert!(result.is_ok(), "Channel program should complete execution");
     let output = result.unwrap();
     assert!(
-        output.contains("__zfs_op_error__"),
+        output.contains(r#""error":"#),
         "Should indicate error: {}",
         output
     );
@@ -118,7 +118,7 @@ async fn test_key_change_failure_rolls_back_multiple_properties() {
     let result = execute_channel_program(pool.name(), &script);
     assert!(result.is_ok(), "Channel program should complete execution");
     assert!(
-        result.unwrap().contains("__zfs_op_error__"),
+        result.unwrap().contains(r#""error":"#),
         "Should indicate error"
     );
 
@@ -171,7 +171,7 @@ async fn test_rollback_unsets_newly_created_properties() {
     let result = execute_channel_program(pool.name(), &script);
     assert!(result.is_ok(), "Channel program should complete execution");
     assert!(
-        result.unwrap().contains("__zfs_op_error__"),
+        result.unwrap().contains(r#""error":"#),
         "Should indicate error"
     );
 
@@ -238,7 +238,7 @@ async fn test_rollback_mixed_existing_and_new_properties() {
     let result = execute_channel_program(pool.name(), &script);
     assert!(result.is_ok(), "Channel program should complete execution");
     assert!(
-        result.unwrap().contains("__zfs_op_error__"),
+        result.unwrap().contains(r#""error":"#),
         "Should indicate error"
     );
 
@@ -312,7 +312,7 @@ async fn test_partial_property_set_failure_rollback() {
     assert!(result.is_ok(), "Channel program should complete execution");
     let output = result.unwrap();
     assert!(
-        output.contains("__zfs_op_error__"),
+        output.contains(r#""error":"#),
         "Should indicate error from invalid property: {}",
         output
     );
@@ -361,7 +361,7 @@ async fn test_early_check_unencrypted_dataset() {
     assert!(result.is_ok(), "Channel program should complete");
     let output = result.unwrap();
     assert!(
-        output.contains("__zfs_op_error__"),
+        output.contains(r#""error":"#),
         "Should indicate error: {}",
         output
     );
@@ -409,7 +409,7 @@ async fn test_early_check_non_encryption_root() {
     assert!(result.is_ok(), "Channel program should complete");
     let output = result.unwrap();
     assert!(
-        output.contains("__zfs_op_error__"),
+        output.contains(r#""error":"#),
         "Should indicate error: {}",
         output
     );
@@ -449,7 +449,7 @@ async fn test_early_check_key_not_loaded() {
     assert!(result.is_ok(), "Channel program should complete");
     let output = result.unwrap();
     assert!(
-        output.contains("__zfs_op_error__"),
+        output.contains(r#""error":"#),
         "Should indicate error: {}",
         output
     );
